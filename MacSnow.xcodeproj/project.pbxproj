@@ -1,0 +1,34 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		AC2000000000000000000001 = { isa = PBXProject; attributes = { LastSwiftUpdateCheck = 2700; LastUpgradeCheck = 2700; }; buildConfigurationList = AC200000000000000000000B; compatibilityVersion = "Xcode 15.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = AC2000000000000000000002; productRefGroup = AC2000000000000000000004; projectDirPath = ""; projectRoot = ""; targets = (AC2000000000000000000005,); };
+		AC2000000000000000000002 = { isa = PBXGroup; children = (AC2000000000000000000003, AC2000000000000000000004,); sourceTree = "<group>"; };
+		AC2000000000000000000003 = { isa = PBXGroup; children = (AC2000000000000000000014, AC2000000000000000000015, AC2000000000000000000016, AC2000000000000000000017, AC2000000000000000000018,); path = MacSnow; sourceTree = "<group>"; };
+		AC2000000000000000000004 = { isa = PBXGroup; children = (AC2000000000000000000006,); name = Products; sourceTree = "<group>"; };
+		AC2000000000000000000005 = { isa = PBXNativeTarget; buildConfigurationList = AC200000000000000000000C; buildPhases = (AC2000000000000000000007, AC2000000000000000000008, AC2000000000000000000009,); buildRules = (); dependencies = (); name = MacSnow; productName = MacSnow; productReference = AC2000000000000000000006; productType = "com.apple.product-type.application"; };
+		AC2000000000000000000006 = { isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MacSnow.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AC2000000000000000000007 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (AC2000000000000000000028, AC2000000000000000000029, AC200000000000000000002A, AC200000000000000000002B, AC200000000000000000002C,); runOnlyForDeploymentPostprocessing = 0; };
+		AC2000000000000000000008 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		AC2000000000000000000009 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		AC200000000000000000000B = { isa = XCConfigurationList; buildConfigurations = (AC200000000000000000000D, AC200000000000000000000E,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		AC200000000000000000000C = { isa = XCConfigurationList; buildConfigurations = (AC200000000000000000000F, AC2000000000000000000010,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		AC200000000000000000000D = { isa = XCBuildConfiguration; buildSettings = { SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 14.0; SWIFT_VERSION = 5.0; CLANG_ENABLE_MODULES = YES; DEBUG_INFORMATION_FORMAT = dwarf; ENABLE_TESTABILITY = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; name = Debug; };
+		AC200000000000000000000E = { isa = XCBuildConfiguration; buildSettings = { SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 14.0; SWIFT_VERSION = 5.0; CLANG_ENABLE_MODULES = YES; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; SWIFT_COMPILATION_MODE = wholemodule; SWIFT_OPTIMIZATION_LEVEL = "-O"; }; name = Release; };
+		AC200000000000000000000F = { isa = XCBuildConfiguration; buildSettings = { CODE_SIGN_STYLE = Automatic; CODE_SIGN_IDENTITY = "-"; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_CFBundleDisplayName = MacSnow; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment"; INFOPLIST_KEY_LSUIElement = YES; PRODUCT_BUNDLE_IDENTIFIER = com.macwinter.macsnow; PRODUCT_NAME = "$(TARGET_NAME)"; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1; }; name = Debug; };
+		AC2000000000000000000010 = { isa = XCBuildConfiguration; buildSettings = { CODE_SIGN_STYLE = Automatic; CODE_SIGN_IDENTITY = "-"; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_CFBundleDisplayName = MacSnow; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment"; INFOPLIST_KEY_LSUIElement = YES; PRODUCT_BUNDLE_IDENTIFIER = com.macwinter.macsnow; PRODUCT_NAME = "$(TARGET_NAME)"; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1; }; name = Release; };
+		AC2000000000000000000014 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSnowApp.swift; sourceTree = "<group>"; };
+		AC2000000000000000000015 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnowArtwork.swift; sourceTree = "<group>"; };
+		AC2000000000000000000016 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnowControls.swift; sourceTree = "<group>"; };
+		AC2000000000000000000017 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnowDesktop.swift; sourceTree = "<group>"; };
+		AC2000000000000000000018 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnowScene.swift; sourceTree = "<group>"; };
+		AC2000000000000000000028 = { isa = PBXBuildFile; fileRef = AC2000000000000000000014; };
+		AC2000000000000000000029 = { isa = PBXBuildFile; fileRef = AC2000000000000000000015; };
+		AC200000000000000000002A = { isa = PBXBuildFile; fileRef = AC2000000000000000000016; };
+		AC200000000000000000002B = { isa = PBXBuildFile; fileRef = AC2000000000000000000017; };
+		AC200000000000000000002C = { isa = PBXBuildFile; fileRef = AC2000000000000000000018; };
+	};
+	rootObject = AC2000000000000000000001;
+}
