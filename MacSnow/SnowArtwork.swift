@@ -34,44 +34,36 @@ enum SnowArtwork {
         context.strokePath()
     }
 
-    static let weatherTextures: [SKTexture] = [
-        snowCrystal(side: 9, seed: 1, softness: 0.55, tint: 0xf2f9ff),
-        snowCrystal(side: 13, seed: 6, softness: 0.58, tint: 0xf7fbff),
-        snowCrystal(side: 21, seed: 11, softness: 2.15, tint: 0xe3f2ff)
+    static let weatherTextures = [
+        snowPellet(side: 9, edge: 0.32),
+        snowPellet(side: 14, edge: 0.40),
+        snowPellet(side: 23, edge: 0.35)
     ]
-    static let looseSnow = snowCrystal(side: 40, seed: 17, softness: 1.15, tint: 0xf3fbff)
+    static let looseSnow = snowPellet(side: 40, edge: 0.43)
 
-    private static func snowCrystal(side: Int, seed: Int, softness: CGFloat, tint: UInt32) -> SKTexture {
+    private static func snowPellet(side: Int, edge: CGFloat) -> SKTexture {
         texture(side: side) { context, size in
-            let center = CGPoint(x: size * 0.49, y: size * 0.53)
-            let path = CGMutablePath()
-            let points = (0..<17).map { offset -> CGPoint in
-                let angle = CGFloat(offset) * .pi * 2 / 17
-                let noise = CGFloat((offset * offset * 7 + offset * 41 + seed * 13) % 53) / 53
-                let radius = size * (0.15 + noise * 0.21)
-                return CGPoint(x: center.x + cos(angle) * radius * 0.87,
-                               y: center.y + sin(angle) * radius * 1.12)
-            }
-            path.move(to: points[0])
-            for (index, point) in points.enumerated() {
-                let next = points[(index + 1) % points.count]
-                let midpoint = CGPoint(x: (point.x + next.x) / 2, y: (point.y + next.y) / 2)
-                path.addQuadCurve(to: midpoint, control: point)
-            }
-            path.closeSubpath()
-            context.setShadow(offset: .zero, blur: softness, color: color(tint, alpha: 0.8).cgColor)
-            context.addPath(path)
-            context.setFillColor(color(tint, alpha: side == 21 ? 0.55 : 0.91).cgColor)
-            context.fillPath()
-            context.setShadow(offset: .zero, blur: 0)
-            context.addPath(path)
+            let center = CGPoint(x: size * 0.51, y: size * 0.48)
+            let paleSnow = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
+                NSColor.white.cgColor, color(0xf4fbff).cgColor, color(0xc6e0f2, alpha: 0.95).cgColor,
+                color(0x9bbbd7, alpha: 0.63).cgColor, color(0x9bbbd7, alpha: 0).cgColor
+            ] as CFArray, locations: [0, 0.39, 0.73, 0.88, 1])!
+            context.drawRadialGradient(
+                paleSnow, startCenter: CGPoint(x: size * 0.39, y: size * 0.65), startRadius: 0,
+                endCenter: center, endRadius: size * edge, options: []
+            )
+            guard side >= 14 else { return }
+            context.addEllipse(in: CGRect(x: center.x - size * edge * 0.75, y: center.y - size * edge * 0.75,
+                                          width: size * edge * 1.5, height: size * edge * 1.5))
             context.clip()
-            let glaze = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
-                NSColor.white.withAlphaComponent(0.86).cgColor, color(0x95bfd8, alpha: 0.56).cgColor
-            ] as CFArray, locations: [0, 1])!
-            context.drawLinearGradient(glaze, start: CGPoint(x: size * 0.3, y: size * 0.72),
-                                       end: CGPoint(x: size * 0.71, y: size * 0.23),
-                                       options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            for index in 0..<side * 2 {
+                let x = CGFloat((index * 61 + 9) % 103) / 103 * size
+                let y = CGFloat((index * 37 + 2) % 107) / 107 * size
+                let grain = CGFloat(index % 3 + 1) * size * 0.014
+                context.setFillColor(index.isMultiple(of: 3) ? color(0xc0dae9, alpha: 0.32).cgColor
+                                     : NSColor.white.withAlphaComponent(0.40).cgColor)
+                context.fillEllipse(in: CGRect(x: x, y: y, width: grain, height: grain))
+            }
         }
     }
 
@@ -128,8 +120,34 @@ enum SnowArtwork {
         }
     }
 
-    static func snowman(reducedMotion: Bool) -> SKNode {
-        if let texture = snowmanTexture { return decorationSprite(texture, height: 137, reducedMotion: reducedMotion) }
+    static func snowman(reducedMotion: Bool, build: Bool = true) -> SKNode {
+        if let texture = snowmanTexture {
+            let artwork = decorationSprite(texture, height: 185, reducedMotion: reducedMotion)
+            if reducedMotion || !build { return artwork }
+
+            // Keep the final sprite first so the hover affordance measures its real size.
+            artwork.removeAllActions()
+            artwork.alpha = 1
+            artwork.setScale(1)
+            guard let finalSprite = artwork.children.first else { return artwork }
+            finalSprite.alpha = 0
+            let stages: [(CGFloat, CGFloat)] = [(91, 42), (65, 103), (53, 149)]
+            for (index, stage) in stages.enumerated() {
+                let end = CGPoint(x: index == 0 ? 0 : -3, y: stage.1)
+                let orb = ball(diameter: stage.0, at: CGPoint(x: index == 1 ? 25 : -25, y: end.y + 20))
+                orb.alpha = 0
+                orb.setScale(0.8)
+                artwork.addChild(orb)
+                let arrival = SKAction.move(to: end, duration: 0.29)
+                arrival.timingMode = .easeOut
+                orb.run(.sequence([.wait(forDuration: Double(index) * 0.15),
+                                   .group([arrival, .fadeIn(withDuration: 0.19), .scale(to: 1, duration: 0.29)]),
+                                   .wait(forDuration: Double(2 - index) * 0.15 + 0.10),
+                                   .fadeOut(withDuration: 0.23), .removeFromParent()]))
+            }
+            finalSprite.run(.sequence([.wait(forDuration: 0.64), .fadeIn(withDuration: 0.23)]))
+            return artwork
+        }
         let snowman = SKNode()
         snowman.addChild(oval(x: 0, y: 1, width: 54, height: 9, fill: color(0x55758b, alpha: 0.27)))
         let body = ball(diameter: 43, at: CGPoint(x: 0, y: 22))
@@ -177,7 +195,7 @@ enum SnowArtwork {
         face.addChild(oval(x: -3, y: 89, width: 6, height: 6, fill: color(0xf6dda7)))
         snowman.addChild(face)
 
-        if !reducedMotion {
+        if !reducedMotion && build {
             let pieces = [body, middle, head, twigs, face]
             for (index, part) in pieces.enumerated() {
                 let finalPosition = part.position
@@ -193,7 +211,7 @@ enum SnowArtwork {
     }
 
     static func tree(reducedMotion: Bool) -> SKNode {
-        if let texture = treeTexture { return decorationSprite(texture, height: 166, reducedMotion: reducedMotion) }
+        if let texture = treeTexture { return decorationSprite(texture, height: 218, reducedMotion: reducedMotion) }
         let tree = SKNode()
         tree.addChild(oval(x: 0, y: 1, width: 53, height: 7, fill: color(0x4c6f83, alpha: 0.28)))
         tree.addChild(polygon([(-13, 12), (13, 12), (8, 1), (-8, 1)], fill: color(0xb8744f)))
@@ -364,6 +382,61 @@ enum SnowArtwork {
         gift.addChild(stroke([(0, 21), (-7, 22), (-8, 26), (-4, 27), (0, 21), (7, 23), (8, 27), (4, 28), (0, 21)],
                              color: color(0xffd583), width: 1.65))
         return gift
+    }
+
+    static func stackedSnowballs(_ count: Int) -> SKNode {
+        let group = SKNode()
+        group.addChild(ball(diameter: 61, at: CGPoint(x: 0, y: 30)))
+        if count >= 2 {
+            let top = ball(diameter: 46, at: CGPoint(x: -2, y: 74))
+            top.zPosition = 1
+            group.addChild(top)
+        }
+        return group
+    }
+
+    static func lightStrand(width: CGFloat, height: CGFloat, animated: Bool) -> SKNode {
+        let strand = SKNode()
+        let sectionWidth = width / max(1, (width / 245).rounded())
+        let wire = CGMutablePath()
+        func position(_ x: CGFloat) -> CGPoint {
+            CGPoint(x: x, y: height - 9 - abs(sin(.pi * x / sectionWidth)) * 17)
+        }
+        wire.move(to: position(0))
+        let stepCount = max(2, Int(width / 4))
+        for step in 1...stepCount {
+            wire.addLine(to: position(width * CGFloat(step) / CGFloat(stepCount)))
+        }
+        let cable = SKShapeNode(path: wire)
+        cable.strokeColor = color(0x395349, alpha: 0.82)
+        cable.lineWidth = 1.4
+        strand.addChild(cable)
+
+        let count = max(1, Int(width / 33))
+        let colors: [UInt32] = [0xffcc71, 0xff7f81, 0xffe39f, 0x80e5bc, 0xff9f63, 0x8bdcf9]
+        for index in 0..<count {
+            let tint = color(colors[index % colors.count])
+            let bulbs = SKNode()
+            bulbs.position = position(width * (CGFloat(index) + 0.5) / CGFloat(count))
+            bulbs.zRotation = sin(CGFloat(index) * 0.61) * 0.21
+            let halo = SKSpriteNode(texture: weatherTextures[2], color: tint, size: CGSize(width: 32, height: 30))
+            halo.colorBlendFactor = 1
+            halo.blendMode = .add
+            halo.position.y = -6
+            halo.alpha = 0.58
+            bulbs.addChild(halo)
+            bulbs.addChild(oval(x: 0, y: -7, width: 7.6, height: 11.5, fill: tint))
+            bulbs.addChild(oval(x: -1.3, y: -5, width: 2.5, height: 5.0, fill: .white.withAlphaComponent(0.74)))
+            bulbs.addChild(box(x: -2.5, y: -2.3, w: 5, h: 3.2, radius: 1, fill: color(0x527360)))
+            if animated {
+                let delay = Double(index % 7) * 0.19
+                halo.run(.sequence([.wait(forDuration: delay), .repeatForever(.sequence([
+                    .fadeAlpha(to: 0.31, duration: 1.0 + delay), .fadeAlpha(to: 0.72, duration: 1.2 + delay)
+                ]))]))
+            }
+            strand.addChild(bulbs)
+        }
+        return strand
     }
 
     private static func color(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {

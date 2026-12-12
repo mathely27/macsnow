@@ -66,7 +66,9 @@ final class SnowDesktop {
 
     private func settingsChanged() {
         guard let settings else { return }
-        for display in displays { display.scene.apply(settings) }
+        for display in displays {
+            display.apply(settings)
+        }
         if settings.enabled && timer == nil {
             scanWindows()
             let timer = Timer(timeInterval: 1.0 / 40, repeats: true) { [weak self] _ in
@@ -80,7 +82,10 @@ final class SnowDesktop {
             timer = nil
             gesture = WindowShakeGesture()
             draggedWindow = nil
-            displays.forEach { $0.hideRemoveButton() }
+            displays.forEach {
+                $0.hideRemoveButton()
+                $0.hideSnowballControl()
+            }
         }
     }
 
@@ -106,24 +111,27 @@ final class SnowDesktop {
             gesture = WindowShakeGesture()
             draggedWindow = nil
         }
+        let pointerCovered = settings?.layer == .behind && knownWindows.contains { $0.frame.contains(pointer) }
         for display in displays {
-            if isDragging && !display.removeButtonContains(pointer) { display.hideRemoveButton() }
-            else { display.updateDecorationHover(at: pointer) }
+            let overSnowball = display.updateSnowballControl(at: pointer, blocked: pointerCovered || isDragging)
+            if pointerCovered || overSnowball || (isDragging && !display.removeButtonContains(pointer)) {
+                display.hideRemoveButton()
+            } else {
+                display.updateDecorationHover(at: pointer)
+            }
         }
     }
 
     private func rebuildDisplays() {
         displays.forEach { $0.close() }
         displays = NSScreen.screens.map(SnowDisplay.init)
-        if let settings {
-            for display in displays { display.scene.apply(settings) }
-        }
+        if let settings { displays.forEach { $0.apply(settings) } }
     }
 
     private func scanWindows() {
         guard let settings, settings.enabled else { return }
         lastWindowScan = ProcessInfo.processInfo.systemUptime
-        guard settings.windowSnow || settings.dockSnow else {
+        guard settings.windowSnow || settings.dockSnow || settings.layer == .behind else {
             for display in displays { display.scene.setLedges([]) }
             return
         }
@@ -316,6 +324,35 @@ private final class SnowDisplay: NSObject {
     private weak var hoveredDecoration: WinterDecoration?
     private var isRemoveButtonVisible = false
     private let removeButtonSize: CGFloat = 20
+    private var snowLayer: SnowLayer = .front
+    private weak var hoveredBall: SnowballPile?
+    private var isBallControlVisible = false
+    private var draggingBall: SnowballPile?
+    private var grabOffset = CGPoint.zero
+
+    private lazy var snowballProxy: SnowballDragView = {
+        let view = SnowballDragView()
+        view.onDown = { [weak self] in self?.beginSnowballDrag() }
+        view.onDrag = { [weak self] in self?.moveSnowballDrag() }
+        view.onUp = { [weak self] in self?.finishSnowballDrag() }
+        return view
+    }()
+
+    private lazy var snowballPanel: OverlayPanel = {
+        let panel = OverlayPanel(contentRect: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+                                 defer: false, screen: screen)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none
+        panel.level = NSWindow.Level(rawValue: self.panel.level.rawValue + 1)
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.contentView = snowballProxy
+        return panel
+    }()
 
     private lazy var removeButton: NSButton = {
         let button = DecorationRemoveButton(
@@ -346,7 +383,7 @@ private final class SnowDisplay: NSObject {
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.animationBehavior = .none
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+        panel.level = NSWindow.Level(rawValue: self.panel.level.rawValue + 1)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.contentView = removeButton
         return panel
@@ -384,6 +421,76 @@ private final class SnowDisplay: NSObject {
         panel.contentView = view
         view.presentScene(scene)
         panel.orderFrontRegardless()
+    }
+
+    func apply(_ settings: SnowSettings) {
+        scene.apply(settings)
+        guard snowLayer != settings.layer else { return }
+        snowLayer = settings.layer
+        hideRemoveButton()
+        hideSnowballControl()
+        switch settings.layer {
+        case .front:
+            panel.level = .floating
+        case .behind:
+            // Above the wallpaper and below Finder icons and ordinary application windows.
+            let desktopIcons = CGWindowLevelForKey(.desktopIconWindow)
+            panel.level = NSWindow.Level(rawValue: Int(desktopIcons) - 2)
+        }
+        let controlLevel = NSWindow.Level(rawValue: panel.level.rawValue + 1)
+        removePanel.level = controlLevel
+        snowballPanel.level = controlLevel
+        panel.orderFrontRegardless()
+    }
+
+    func updateSnowballControl(at pointer: CGPoint, blocked: Bool) -> Bool {
+        if draggingBall != nil { return true }
+        if blocked, isBallControlVisible, snowballPanel.frame.contains(pointer) { return true }
+        let frame = self.panel.frame
+        guard !blocked, frame.contains(pointer),
+              let target = scene.snowball(at: CGPoint(x: pointer.x - frame.minX, y: pointer.y - frame.minY)) else {
+            hideSnowballControl()
+            return false
+        }
+        hoveredBall = target.pile
+        let area = CGRect(x: frame.minX + target.origin.x - 32, y: frame.minY + target.origin.y,
+                          width: 64, height: target.pile.height)
+        if snowballPanel.frame != area { snowballPanel.setFrame(area, display: false) }
+        if !isBallControlVisible { snowballPanel.orderFrontRegardless() }
+        isBallControlVisible = true
+        return true
+    }
+
+    func hideSnowballControl() {
+        if isBallControlVisible { snowballPanel.orderOut(nil) }
+        isBallControlVisible = false
+        hoveredBall = nil
+    }
+
+    private func beginSnowballDrag() {
+        guard let pile = hoveredBall else { return }
+        let pointer = NSEvent.mouseLocation
+        grabOffset = CGPoint(x: pointer.x - snowballPanel.frame.midX,
+                             y: pointer.y - snowballPanel.frame.minY)
+        draggingBall = pile
+        NSCursor.closedHand.push()
+        moveSnowballDrag()
+    }
+
+    private func moveSnowballDrag() {
+        guard let pile = draggingBall else { return }
+        let pointer = NSEvent.mouseLocation
+        scene.moveSnowball(pile, to: CGPoint(x: pointer.x - panel.frame.minX - grabOffset.x,
+                                              y: pointer.y - panel.frame.minY - grabOffset.y))
+    }
+
+    private func finishSnowballDrag() {
+        guard let pile = draggingBall else { return }
+        moveSnowballDrag()
+        scene.dropSnowball(pile)
+        draggingBall = nil
+        NSCursor.pop()
+        hideSnowballControl()
     }
 
     func removeButtonContains(_ point: CGPoint) -> Bool {
@@ -430,9 +537,23 @@ private final class SnowDisplay: NSObject {
     }
 
     func close() {
+        finishSnowballDrag()
+        hideSnowballControl()
         hideRemoveButton()
         panel.close()
     }
+}
+
+private final class SnowballDragView: NSView {
+    var onDown: (() -> Void)?
+    var onDrag: (() -> Void)?
+    var onUp: (() -> Void)?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { onDown?() }
+    override func mouseDragged(with event: NSEvent) { onDrag?() }
+    override func mouseUp(with event: NSEvent) { onUp?() }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
 }
 
 private final class DecorationRemoveButton: NSButton {

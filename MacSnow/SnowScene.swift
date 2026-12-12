@@ -6,6 +6,9 @@ final class SnowScene: SKScene {
     private let weather = SKNode()
     private let surfaces = SKNode()
     private let effects = SKNode()
+    private let lights = SKNode()
+    private var lightsShown = false
+    private var placementCount: [DecorationKind: Int] = [:]
     private let floor = Bank(ledge: SnowLedge(
         id: 0, frame: CGRect(x: 0, y: 0, width: 1, height: 2), spans: [], isDock: false
     ), initialDepth: 3.8)
@@ -15,6 +18,7 @@ final class SnowScene: SKScene {
     private var activeLedges: [SnowLedge] = []
     private var density: CGFloat = 1
     private var wind: CGFloat = 0.22
+    private var windTarget: CGFloat = 0.22
     private var reducedMotion = false
     private var enabled = true
     private var previousTime: TimeInterval?
@@ -30,6 +34,8 @@ final class SnowScene: SKScene {
         addChild(weather)
         addChild(surfaces)
         addChild(effects)
+        lights.zPosition = 24
+        addChild(lights)
         floor.node.zPosition = 0
         floor.spans = [0...size.width]
         floor.redraw()
@@ -41,15 +47,22 @@ final class SnowScene: SKScene {
 
     override func didChangeSize(_ oldSize: CGSize) {
         super.didChangeSize(oldSize)
+        buildLights()
         floor.spans = [0...size.width]
         floor.redraw()
         layoutWeather()
     }
 
     func apply(_ settings: SnowSettings) {
-        density = settings.snowfall.density
-        wind = CGFloat(settings.wind)
-        reducedMotion = settings.quietMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        density = CGFloat(settings.intensity) * 1.8
+        windTarget = CGFloat(settings.wind) * settings.direction.sign
+        let quiet = settings.quietMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if lightsShown != settings.holidayLights || reducedMotion != quiet {
+            lightsShown = settings.holidayLights
+            reducedMotion = quiet
+            buildLights()
+        }
+        weather.alpha = density > 0 ? 1 : 0
         let changed = enabled != settings.enabled
         enabled = settings.enabled
         view?.preferredFramesPerSecond = reducedMotion ? 30 : 60
@@ -79,13 +92,13 @@ final class SnowScene: SKScene {
             emitter.particleLifetimeRange = 2
             emitter.particlePositionRange = CGVector(dx: 0, dy: 55)
             emitter.emissionAngle = -.pi / 2
-            emitter.emissionAngleRange = [0.22, 0.45, 0.67][layer]
-            emitter.particleSpeed = [33, 67, 114][layer]
+            emitter.emissionAngleRange = [0.19, 0.23, 0.32][layer]
+            emitter.particleSpeed = [38, 69, 108][layer]
             emitter.particleSpeedRange = [19, 41, 67][layer]
             emitter.particleRotationRange = .pi * 2
-            emitter.particleRotationSpeed = [-0.7, 1.15, -0.83][layer]
-            emitter.particleScale = [0.50, 0.74, 1.2][layer]
-            emitter.particleScaleRange = [0.67, 0.92, 1.4][layer]
+            emitter.particleRotationSpeed = [-0.08, 0.12, -0.10][layer]
+            emitter.particleScale = [0.35, 0.53, 0.69][layer]
+            emitter.particleScaleRange = [0.29, 0.48, 0.65][layer]
             emitter.particleAlphaSequence = SKKeyframeSequence(
                 keyframeValues: [0, [0.45, 0.81, 0.42][layer], [0.35, 0.68, 0.34][layer], 0],
                 times: [0, 0.05, 0.87, 1]
@@ -100,12 +113,18 @@ final class SnowScene: SKScene {
     private func layoutWeather() {
         let area = min(1.9, max(0.48, size.width * size.height / 1_450_000))
         for (layer, emitter) in emitters.enumerated() {
-            emitter.position = CGPoint(x: size.width / 2 - 95, y: size.height + 29)
-            emitter.particlePositionRange.dx = size.width + 420
+            emitter.position = CGPoint(x: size.width / 2, y: size.height + 34)
+            emitter.particlePositionRange.dx = size.width + 500
             emitter.particleLifetime = min(36, max(10, size.height / emitter.particleSpeed + 5))
             emitter.particleBirthRate = [44, 23, 5][layer] * area * density * (reducedMotion ? 0.33 : 1)
-            emitter.emissionAngle = -.pi / 2 + (reducedMotion ? 0 : wind * 0.29)
         }
+    }
+
+    private func buildLights() {
+        lights.removeAllChildren()
+        guard lightsShown, size.width > 2 else { return }
+        lights.addChild(SnowArtwork.lightStrand(width: size.width, height: size.height,
+                                              animated: !reducedMotion))
     }
 
     override func update(_ currentTime: TimeInterval) {
@@ -114,12 +133,13 @@ final class SnowScene: SKScene {
         guard enabled else { return }
         sceneTime += delta
 
-        if !reducedMotion {
-            for (layer, emitter) in emitters.enumerated() {
-                let gust = sin(sceneTime * 0.31 + Double(layer) * 0.82)
-                emitter.emissionAngle = -.pi / 2 + wind * 0.32 + gust * [0.06, 0.13, 0.19][layer]
-                emitter.xAcceleration = wind * 2.5 + gust * [1.8, 3.4, 4.8][layer]
-            }
+        wind += (windTarget - wind) * min(1, delta * 4)
+        for (layer, emitter) in emitters.enumerated() {
+            let gust = reducedMotion ? 0 : sin(sceneTime * 0.31 + Double(layer) * 0.82)
+            let draft = wind * (reducedMotion ? 0.35 : 0.74)
+            emitter.position.x = size.width / 2 - 170 * wind
+            emitter.emissionAngle = -.pi / 2 + draft + gust * [0.032, 0.056, 0.071][layer] * abs(wind)
+            emitter.xAcceleration = wind * (reducedMotion ? 0.4 : 5.2)
         }
 
         advanceFallingSnow(by: delta)
@@ -184,6 +204,8 @@ final class SnowScene: SKScene {
         switch action {
         case .snowman:
             place(.snowman, artwork: SnowArtwork.snowman(reducedMotion: reducedMotion), fraction: 0.57)
+        case .snowball:
+            addSnowball()
         case .tree:
             place(.tree, artwork: SnowArtwork.tree(reducedMotion: reducedMotion), fraction: 0.29)
         case .gondola:
@@ -201,13 +223,22 @@ final class SnowScene: SKScene {
 
     private func place(_ kind: DecorationKind, artwork: SKNode, fraction: CGFloat) {
         let decoration = WinterDecoration(kind: kind, artwork: artwork)
-        let width = decoration.hitBounds.width + 20
-        if let ledge = activeLedges.first(where: {
+        let width = decoration.hitBounds.width + 16
+        let count = placementCount[kind, default: 0]
+        placementCount[kind] = count + 1
+        let available = activeLedges.filter {
             $0.frame.maxY + decoration.hitBounds.height + 14 < size.height
                 && $0.spans.contains { $0.upperBound - $0.lowerBound >= width }
-        }), let bank = ledges[ledge.id],
+        }
+        let windows = available.filter { !$0.isDock }
+        let dock = available.first(where: \.isDock)
+        let window = windows.isEmpty ? nil : windows[(count / (dock == nil ? 1 : 2)) % windows.count]
+        let preferred = count.isMultiple(of: 2) ? (dock ?? window) : (window ?? dock)
+        if let ledge = preferred, let bank = ledges[ledge.id],
            let span = ledge.spans.max(by: { $0.upperBound - $0.lowerBound < $1.upperBound - $1.lowerBound }) {
-            let x = span.lowerBound + (span.upperBound - span.lowerBound) * fraction
+            let halfWidth = decoration.hitBounds.width / 2
+            let preferredX = span.lowerBound + (span.upperBound - span.lowerBound) * fraction
+            let x = min(span.upperBound - halfWidth, max(span.lowerBound + halfWidth, preferredX))
             decoration.position = CGPoint(x: x, y: bank.placementHeight(at: x))
             bank.addDecoration(decoration)
         } else {
@@ -220,6 +251,100 @@ final class SnowScene: SKScene {
         }
     }
 
+    private var snowballs: [SnowballPile] {
+        effects.children.compactMap { $0 as? SnowballPile }
+            + activeLedges.flatMap { ledges[$0.id]?.snowballs ?? [] }
+    }
+
+    private func addSnowball() {
+        let current = snowballs
+        if current.count >= 12 { current.first?.removeFromParent() }
+        let ball = SnowballPile(count: 1)
+        let fraction = 0.19 + CGFloat(current.count % 5) * 0.14
+        placeSnowball(ball, at: CGPoint(x: size.width * fraction, y: size.height * 0.58))
+        if !reducedMotion {
+            ball.setScale(0.86)
+            let settle = SKAction.scale(to: 1, duration: 0.25)
+            settle.timingMode = .easeOut
+            ball.run(settle)
+        }
+    }
+
+    func snowball(at point: CGPoint) -> SnowballTarget? {
+        for pile in snowballs.reversed() {
+            guard let origin = visibleOrigin(of: pile) else { continue }
+            let local = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+            if pile.containsSnow(at: local) { return SnowballTarget(pile: pile, origin: origin) }
+        }
+        return nil
+    }
+
+    func moveSnowball(_ pile: SnowballPile, to point: CGPoint) {
+        if pile.parent !== effects {
+            pile.removeFromParent()
+            effects.addChild(pile)
+        }
+        pile.position = CGPoint(x: min(size.width - 22, max(22, point.x)),
+                                y: min(size.height - 25, max(2, point.y)))
+        pile.zPosition = 3
+    }
+
+    func dropSnowball(_ pile: SnowballPile) {
+        let point = pile.position
+        guard let other = snowballs.first(where: {
+            guard $0 !== pile, let position = visibleOrigin(of: $0) else { return false }
+            return abs(point.x - position.x) < 40 && abs(point.y - position.y) < $0.height + 30
+        }), let origin = visibleOrigin(of: other) else {
+            placeSnowball(pile, at: point)
+            return
+        }
+        let count = pile.count + other.count
+        let parent = other.parent
+        let rest = other.position
+        pile.removeFromParent()
+        other.removeFromParent()
+        if count >= 3 {
+            let snowman = WinterDecoration(kind: .snowman, artwork: SnowArtwork.snowman(
+                reducedMotion: reducedMotion, build: false
+            ))
+            snowman.position = rest
+            (parent ?? effects).addChild(snowman)
+        } else {
+            let stack = SnowballPile(count: count)
+            stack.position = origin
+            placeSnowball(stack, at: origin)
+        }
+    }
+
+    private func placeSnowball(_ pile: SnowballPile, at point: CGPoint) {
+        pile.removeFromParent()
+        pile.zPosition = 0
+        let landing = activeLedges.compactMap { ledge -> Bank? in
+            guard let bank = ledges[ledge.id], bank.node.position.y <= point.y + 13,
+                  bank.spans.contains(where: { $0.contains(point.x - bank.node.position.x) }) else { return nil }
+            return bank
+        }.max { $0.node.position.y < $1.node.position.y }
+        if let landing {
+            let x = point.x - landing.node.position.x
+            pile.position = CGPoint(x: x, y: landing.placementHeight(at: x))
+            landing.addSnowball(pile)
+        } else {
+            pile.position = CGPoint(x: point.x, y: floor.node.position.y + floor.placementHeight(at: point.x))
+            effects.addChild(pile)
+        }
+    }
+
+    private func visibleOrigin(of sprite: SKNode) -> CGPoint? {
+        guard enabled else { return nil }
+        var ancestor: SKNode? = sprite
+        while let node = ancestor {
+            if node.isHidden { return nil }
+            if node === self { return sprite.convert(.zero, to: self) }
+            ancestor = node.parent
+        }
+        return nil
+    }
+
     func decoration(at point: CGPoint) -> DecorationTarget? {
         guard enabled else { return nil }
         let decorations = effects.children.reversed().compactMap { $0 as? WinterDecoration }
@@ -230,18 +355,9 @@ final class SnowScene: SKScene {
     }
 
     func target(for decoration: WinterDecoration) -> DecorationTarget? {
-        guard enabled, !decoration.isRemoving else { return nil }
-        var ancestor: SKNode? = decoration
-        while let node = ancestor {
-            if node.isHidden { return nil }
-            if node === self {
-                let origin = decoration.convert(.zero, to: self)
-                return DecorationTarget(decoration: decoration,
-                                        bounds: decoration.hitBounds.offsetBy(dx: origin.x, dy: origin.y))
-            }
-            ancestor = node.parent
-        }
-        return nil
+        guard !decoration.isRemoving, let origin = visibleOrigin(of: decoration) else { return nil }
+        return DecorationTarget(decoration: decoration,
+                                bounds: decoration.hitBounds.offsetBy(dx: origin.x, dy: origin.y))
     }
 
     func removeDecoration(_ decoration: WinterDecoration) {
@@ -282,7 +398,7 @@ final class SnowScene: SKScene {
 
             let node = SKSpriteNode(texture: SnowArtwork.looseSnow)
             let diameter = min(15, max(3.5, sqrt(release.amount) * 1.38))
-            node.size = CGSize(width: diameter, height: diameter * CGFloat.random(in: 0.65...0.94))
+            node.size = CGSize(width: diameter, height: diameter * CGFloat.random(in: 0.87...1.04))
             node.position = start
             node.alpha = CGFloat.random(in: 0.78...1)
             node.zRotation = CGFloat.random(in: -.pi ... .pi)
@@ -370,17 +486,17 @@ final class SnowScene: SKScene {
         let truck = SnowArtwork.plow()
         truck.name = "plow"
         let y = target.maxY + 1
-        truck.position = CGPoint(x: target.minX - 55, y: y)
-        truck.setScale(0.83)
+        truck.position = CGPoint(x: target.minX - 77, y: y)
+        truck.setScale(1.27)
         effects.addChild(truck)
 
-        let distance = target.width + 115
+        let distance = target.width + 155
         let duration = TimeInterval(min(8, max(2.2, distance / 145)))
         let drive = SKAction.customAction(withDuration: duration) { [weak self] node, time in
             let progress = min(1, CGFloat(time) / duration)
-            node.position = CGPoint(x: target.minX - 55 + distance * progress, y: y + sin(progress * 59) * 0.55)
+            node.position = CGPoint(x: target.minX - 77 + distance * progress, y: y + sin(progress * 59) * 0.55)
             guard let bank = self?.ledges[0] else { return }
-            bank.clearedThrough = node.position.x + 44 - bank.node.position.x
+            bank.clearedThrough = node.position.x + 49 - bank.node.position.x
             bank.redraw()
         }
         truck.run(.sequence([drive, .fadeOut(withDuration: 0.24), .run { [weak self] in
@@ -419,6 +535,7 @@ final class SnowScene: SKScene {
         }
 
         let car = SnowArtwork.gondola()
+        car.setScale(1.20)
         car.position = cablePosition(reducedMotion ? 0.5 : 0)
         car.zPosition = 1
         ride.addChild(car)
@@ -446,11 +563,12 @@ final class SnowScene: SKScene {
         }
 
         let sleigh = SnowArtwork.sleigh()
+        sleigh.setScale(1.24)
         sleigh.name = "sleigh"
-        sleigh.position = CGPoint(x: size.width + 150, y: size.height * 0.79)
+        sleigh.position = CGPoint(x: size.width + 190, y: size.height * 0.79)
         effects.addChild(sleigh)
         let enter = SKAction.move(to: release, duration: max(1.3, (size.width - target.x) / 300))
-        let leave = SKAction.move(to: CGPoint(x: -200, y: size.height * 0.82),
+        let leave = SKAction.move(to: CGPoint(x: -245, y: size.height * 0.82),
                                   duration: max(1.5, target.x / 265))
         sleigh.run(.sequence([enter, .run { [weak self] in self?.dropGift(from: release, to: target) },
                               leave, .removeFromParent()]))
@@ -459,6 +577,7 @@ final class SnowScene: SKScene {
     private func dropGift(from start: CGPoint, to target: CGPoint) {
         effects.childNode(withName: "gift")?.removeFromParent()
         let gift = SnowArtwork.gift()
+        gift.setScale(1.23)
         gift.name = "gift"
         gift.position = start
         gift.zPosition = 2
@@ -472,7 +591,7 @@ final class SnowScene: SKScene {
     }
 }
 
-enum DecorationKind {
+enum DecorationKind: Hashable {
     case snowman, tree
 
     var bounds: CGRect {
@@ -512,6 +631,28 @@ final class WinterDecoration: SKNode {
 struct DecorationTarget {
     let decoration: WinterDecoration
     let bounds: CGRect
+}
+
+final class SnowballPile: SKNode {
+    let count: Int
+    var height: CGFloat { count == 1 ? 61 : 97 }
+
+    init(count: Int) {
+        self.count = count
+        super.init()
+        addChild(SnowArtwork.stackedSnowballs(count))
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func containsSnow(at point: CGPoint) -> Bool {
+        hypot(point.x, point.y - 30) <= 32 || (count > 1 && hypot(point.x + 2, point.y - 74) <= 25)
+    }
+}
+
+struct SnowballTarget {
+    let pile: SnowballPile
+    let origin: CGPoint
 }
 
 private struct FallingSnow {
@@ -583,6 +724,7 @@ private final class Bank {
     var decorations: [WinterDecoration] {
         props.children.reversed().compactMap { $0 as? WinterDecoration }
     }
+    var snowballs: [SnowballPile] { props.children.compactMap { $0 as? SnowballPile } }
     var lastSeen: TimeInterval = 0
     var clearedThrough: CGFloat?
 
@@ -722,13 +864,17 @@ private final class Bank {
         crest.path = front
         underside.path = shadow
         highlight.path = glint
-        for decoration in decorations { decoration.position.y = placementHeight(at: decoration.position.x) }
+        for prop in props.children { prop.position.y = placementHeight(at: prop.position.x) }
     }
 
     func addDecoration(_ node: SKNode) {
-        if props.children.count >= 5 { props.children.first?.removeFromParent() }
-        props.children.filter { abs($0.position.x - node.position.x) < 30 }.forEach { $0.removeFromParent() }
+        if decorations.count >= 5 { decorations.last?.removeFromParent() }
+        decorations.filter { abs($0.position.x - node.position.x) < 30 }.forEach { $0.removeFromParent() }
         props.addChild(node)
+    }
+
+    func addSnowball(_ pile: SnowballPile) {
+        props.addChild(pile)
     }
 
     func updateVisibility() {

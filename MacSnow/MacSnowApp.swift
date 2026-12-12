@@ -26,22 +26,19 @@ final class SnowAppDelegate: NSObject, NSApplicationDelegate {
 }
 
 enum SnowAction {
-    case snowman, tree, gondola, delivery, plow, shake
+    case snowman, tree, gondola, delivery, plow, shake, snowball
 }
 
-enum Snowfall: String, CaseIterable, Identifiable {
-    case flurry = "Flurry"
-    case steady = "Steady"
-    case storm = "Storm"
+enum SnowDirection: String, CaseIterable {
+    case right = "Left to right"
+    case left = "Right to left"
 
-    var id: Self { self }
-    var density: CGFloat {
-        switch self {
-        case .flurry: 0.44
-        case .steady: 1
-        case .storm: 1.8
-        }
-    }
+    var sign: CGFloat { self == .right ? 1 : -1 }
+}
+
+enum SnowLayer: String, CaseIterable {
+    case front = "In front"
+    case behind = "Behind"
 }
 
 @MainActor
@@ -51,8 +48,11 @@ final class SnowSettings: ObservableObject {
 
     @Published var controlPanel: SnowControlPanel = .effects
     @Published var enabled: Bool { didSet { save(enabled, for: "enabled") } }
-    @Published var snowfall: Snowfall { didSet { save(snowfall.rawValue, for: "snowfall") } }
+    @Published var intensity: Double { didSet { save(intensity, for: "intensity") } }
+    @Published var direction: SnowDirection { didSet { save(direction.rawValue, for: "direction") } }
+    @Published var layer: SnowLayer { didSet { save(layer.rawValue, for: "layer") } }
     @Published var wind: Double { didSet { save(wind, for: "wind") } }
+    @Published var holidayLights: Bool { didSet { save(holidayLights, for: "holidayLights") } }
     @Published var windowSnow: Bool { didSet { save(windowSnow, for: "windowSnow") } }
     @Published var dockSnow: Bool { didSet { save(dockSnow, for: "dockSnow") } }
     @Published var shakeWindows: Bool { didSet { save(shakeWindows, for: "shakeWindows") } }
@@ -61,13 +61,22 @@ final class SnowSettings: ObservableObject {
     init() {
         let defaults = UserDefaults.standard
         defaults.register(defaults: [
-            "enabled": true, "snowfall": Snowfall.steady.rawValue, "wind": 0.22,
-            "windowSnow": true, "dockSnow": true, "shakeWindows": true,
+            "enabled": true, "wind": 0.22,
+            "holidayLights": true, "windowSnow": true, "dockSnow": true, "shakeWindows": true,
             "quietMotion": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         ])
         enabled = defaults.bool(forKey: "enabled")
-        snowfall = Snowfall(rawValue: defaults.string(forKey: "snowfall") ?? "") ?? .steady
+        let previousIntensity: Double
+        switch defaults.string(forKey: "snowfall") {
+        case "Flurry": previousIntensity = 0.24
+        case "Storm": previousIntensity = 1
+        default: previousIntensity = 0.55
+        }
+        intensity = min(1, max(0, (defaults.object(forKey: "intensity") as? Double) ?? previousIntensity))
+        direction = SnowDirection(rawValue: defaults.string(forKey: "direction") ?? "") ?? .right
+        layer = SnowLayer(rawValue: defaults.string(forKey: "layer") ?? "") ?? .front
         wind = min(1, max(0, defaults.double(forKey: "wind")))
+        holidayLights = defaults.bool(forKey: "holidayLights")
         windowSnow = defaults.bool(forKey: "windowSnow")
         dockSnow = defaults.bool(forKey: "dockSnow")
         shakeWindows = defaults.bool(forKey: "shakeWindows")

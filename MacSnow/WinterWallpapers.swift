@@ -4,6 +4,16 @@ import ImageIO
 enum WinterWallpaper: String, CaseIterable, Identifiable {
     case goldenVillage = "GoldenVillage"
     case crystalMorning = "CrystalMorning"
+    case starlitAlps = "StarlitAlps"
+    case lanternLane = "LanternLane"
+    case winterAurora = "WinterAurora"
+    case moonlitChalet = "MoonlitChalet"
+    case sugarplumVillage = "SugarplumVillage"
+    case sapphireLake = "SapphireLake"
+    case holidaySquare = "HolidaySquare"
+    case frostedPines = "FrostedPines"
+    case gingerbreadGlow = "GingerbreadGlow"
+    case midnightTrain = "MidnightTrain"
 
     var id: Self { self }
 
@@ -11,6 +21,16 @@ enum WinterWallpaper: String, CaseIterable, Identifiable {
         switch self {
         case .goldenVillage: "Golden Village"
         case .crystalMorning: "Crystal Morning"
+        case .starlitAlps: "Starlit Alps"
+        case .lanternLane: "Lantern Lane"
+        case .winterAurora: "Winter Aurora"
+        case .moonlitChalet: "Moonlit Chalet"
+        case .sugarplumVillage: "Sugarplum Village"
+        case .sapphireLake: "Sapphire Lake"
+        case .holidaySquare: "Holiday Square"
+        case .frostedPines: "Frosted Pines"
+        case .gingerbreadGlow: "Gingerbread Glow"
+        case .midnightTrain: "Midnight Train"
         }
     }
 
