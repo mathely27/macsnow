@@ -34,6 +34,19 @@ enum SnowArtwork {
         context.strokePath()
     }
 
+    static let powder = texture(side: 40) { context, size in
+        let center = CGPoint(x: size / 2, y: size / 2)
+        let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
+            NSColor.white.cgColor, color(0xeaf7ff, alpha: 0.82).cgColor,
+            color(0xeaf7ff, alpha: 0.32).cgColor, color(0xeaf7ff, alpha: 0).cgColor
+        ] as CFArray, locations: [0, 0.36, 0.69, 1])!
+        context.translateBy(x: center.x, y: center.y)
+        context.rotate(by: 0.29)
+        context.scaleBy(x: 0.88, y: 1)
+        context.drawRadialGradient(gradient, startCenter: CGPoint(x: -1.2, y: 2), startRadius: 1,
+                                   endCenter: .zero, endRadius: size * 0.47, options: [])
+    }
+
     private static let snowball = texture(side: 96) { context, size in
         let bounds = CGRect(x: 1, y: 1, width: size - 2, height: size - 2)
         context.addEllipse(in: bounds)

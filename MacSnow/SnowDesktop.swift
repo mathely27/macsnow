@@ -15,6 +15,8 @@ final class SnowDesktop {
     private var displays: [SnowDisplay] = []
     private var settings: SnowSettings?
     private var timer: Timer?
+    private var lastWindowScan: TimeInterval = 0
+    private var lastPointer = CGPoint.zero
     private var observers: [AnyCancellable] = []
 
     func start(settings: SnowSettings) {
@@ -64,20 +66,37 @@ final class SnowDesktop {
         for display in displays { display.scene.apply(settings) }
         if settings.enabled && timer == nil {
             scanWindows()
-            let timer = Timer(timeInterval: 0.16, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.scanWindows() }
+            let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateDesktop() }
             }
-            timer.tolerance = 0.03
+            timer.tolerance = 0.006
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
         } else if !settings.enabled {
             timer?.invalidate()
             timer = nil
+            displays.forEach { $0.hideRemoveButton() }
+        }
+    }
+
+    private func updateDesktop() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let pointer = NSEvent.mouseLocation
+        let isDragging = NSEvent.pressedMouseButtons & 1 != 0
+        let moving = pointer != lastPointer
+        let sampleDrag = settings?.shakeWindows == true && settings?.windowSnow == true && isDragging && moving
+        if now - lastWindowScan >= (sampleDrag ? 0.055 : 0.18) {
+            scanWindows()
+        }
+        lastPointer = pointer
+        for display in displays {
+            if isDragging && !display.removeButtonContains(pointer) { display.hideRemoveButton() }
+            else { display.updateDecorationHover(at: pointer) }
         }
     }
 
     private func rebuildDisplays() {
-        displays.forEach { $0.panel.close() }
+        displays.forEach { $0.close() }
         displays = NSScreen.screens.map(SnowDisplay.init)
         if let settings {
             for display in displays { display.scene.apply(settings) }
@@ -86,6 +105,7 @@ final class SnowDesktop {
 
     private func scanWindows() {
         guard let settings, settings.enabled else { return }
+        lastWindowScan = ProcessInfo.processInfo.systemUptime
         guard settings.windowSnow || settings.dockSnow else {
             for display in displays { display.scene.setLedges([]) }
             return
@@ -206,10 +226,48 @@ private struct DesktopWindow {
 }
 
 @MainActor
-private final class SnowDisplay {
+private final class SnowDisplay: NSObject {
     let screen: NSScreen
     let panel: OverlayPanel
     let scene: SnowScene
+    private weak var hoveredDecoration: WinterDecoration?
+    private var isRemoveButtonVisible = false
+    private let removeButtonSize: CGFloat = 20
+
+    private lazy var removeButton: NSButton = {
+        let button = DecorationRemoveButton(
+            frame: CGRect(x: 0, y: 0, width: removeButtonSize, height: removeButtonSize)
+        )
+        button.target = self
+        button.action = #selector(removeHoveredDecoration)
+        button.isBordered = false
+        button.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .bold))
+        button.contentTintColor = .white
+        button.wantsLayer = true
+        button.layer?.cornerRadius = removeButtonSize / 2
+        button.layer?.backgroundColor = NSColor(calibratedRed: 0.09, green: 0.17, blue: 0.25, alpha: 0.96).cgColor
+        button.layer?.borderWidth = 1
+        button.layer?.borderColor = NSColor.white.withAlphaComponent(0.55).cgColor
+        return button
+    }()
+
+    // Only this small panel accepts clicks. The scene window stays click-through.
+    private lazy var removePanel: OverlayPanel = {
+        let frame = CGRect(x: 0, y: 0, width: removeButtonSize, height: removeButtonSize)
+        let panel = OverlayPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                                 backing: .buffered, defer: false, screen: screen)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.contentView = removeButton
+        return panel
+    }()
 
     init(screen: NSScreen) {
         self.screen = screen
@@ -238,11 +296,64 @@ private final class SnowDisplay {
         view.shouldCullNonVisibleNodes = true
 
         scene = SnowScene(size: frame.size)
+        super.init()
         scene.scaleMode = .resizeFill
         panel.contentView = view
         view.presentScene(scene)
         panel.orderFrontRegardless()
     }
+
+    func removeButtonContains(_ point: CGPoint) -> Bool {
+        isRemoveButtonVisible && removePanel.frame.contains(point)
+    }
+
+    func updateDecorationHover(at pointer: CGPoint) {
+        let frame = panel.frame
+        guard frame.contains(pointer) else {
+            hideRemoveButton()
+            return
+        }
+        let point = CGPoint(x: pointer.x - frame.minX, y: pointer.y - frame.minY)
+        let previous = hoveredDecoration.flatMap { scene.target(for: $0) }
+        let target = (removeButtonContains(pointer) ? previous : nil) ?? scene.decoration(at: point)
+        guard let target else {
+            hideRemoveButton()
+            return
+        }
+
+        let previousDecoration = hoveredDecoration
+        let buttonOrigin = CGPoint(
+            x: min(frame.maxX - removeButtonSize, frame.minX + target.bounds.maxX - 8),
+            y: min(frame.maxY - removeButtonSize, frame.minY + target.bounds.maxY - 10)
+        )
+        if previousDecoration !== target.decoration {
+            removeButton.setAccessibilityLabel(target.decoration.kind.removeTitle)
+        }
+        if removePanel.frame.origin != buttonOrigin { removePanel.setFrameOrigin(buttonOrigin) }
+        if !isRemoveButtonVisible { removePanel.orderFrontRegardless() }
+        isRemoveButtonVisible = true
+        hoveredDecoration = target.decoration
+    }
+
+    func hideRemoveButton() {
+        if isRemoveButtonVisible { removePanel.orderOut(nil) }
+        isRemoveButtonVisible = false
+        hoveredDecoration = nil
+    }
+
+    @objc private func removeHoveredDecoration() {
+        if let decoration = hoveredDecoration { scene.removeDecoration(decoration) }
+        hideRemoveButton()
+    }
+
+    func close() {
+        hideRemoveButton()
+        panel.close()
+    }
+}
+
+private final class DecorationRemoveButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 private final class OverlayPanel: NSPanel {
