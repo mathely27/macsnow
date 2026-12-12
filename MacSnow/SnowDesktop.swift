@@ -15,6 +15,7 @@ final class SnowDesktop {
     private var displays: [SnowDisplay] = []
     private var settings: SnowSettings?
     private var timer: Timer?
+    private var wallpaper: WinterWallpaper?
     private var lastWindowScan: TimeInterval = 0
     private var gesture = WindowShakeGesture()
     private var knownWindows: [DesktopWindow] = []
@@ -25,6 +26,17 @@ final class SnowDesktop {
     func start(settings: SnowSettings) {
         guard self.settings == nil else { return }
         self.settings = settings
+        let wallpapers = WinterWallpapers.shared
+        wallpapers.restoreLegacyWallpapers()
+        wallpaper = wallpapers.selection
+        wallpapers.$selection.removeDuplicates().dropFirst()
+            .sink { [weak self] theme in
+                MainActor.assumeIsolated {
+                    self?.wallpaper = theme
+                    self?.updateWallpapers()
+                }
+            }
+            .store(in: &observers)
         rebuildDisplays()
         scanWindows()
 
@@ -44,7 +56,10 @@ final class SnowDesktop {
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.screensDidWakeNotification] {
             NSWorkspace.shared.notificationCenter.publisher(for: name)
                 .sink { [weak self] _ in
-                    Task { @MainActor in self?.scanWindows() }
+                    Task { @MainActor in
+                        WinterWallpapers.shared.restoreLegacyWallpapers()
+                        self?.scanWindows()
+                    }
                 }
                 .store(in: &observers)
         }
@@ -69,6 +84,7 @@ final class SnowDesktop {
         for display in displays {
             display.apply(settings)
         }
+        updateWallpapers()
         if settings.enabled && timer == nil {
             scanWindows()
             let timer = Timer(timeInterval: 1.0 / 40, repeats: true) { [weak self] _ in
@@ -113,7 +129,7 @@ final class SnowDesktop {
         }
         let pointerCovered = settings?.layer == .behind && knownWindows.contains { $0.frame.contains(pointer) }
         for display in displays {
-            let overSnowball = display.updateSnowballControl(at: pointer, blocked: pointerCovered || isDragging)
+            let overSnowball = display.updateSnowballControl(at: pointer, blocked: pointerCovered, buttonPressed: isDragging)
             if pointerCovered || overSnowball || (isDragging && !display.removeButtonContains(pointer)) {
                 display.hideRemoveButton()
             } else {
@@ -126,13 +142,29 @@ final class SnowDesktop {
         displays.forEach { $0.close() }
         displays = NSScreen.screens.map(SnowDisplay.init)
         if let settings { displays.forEach { $0.apply(settings) } }
+        updateWallpapers()
+    }
+
+    private func updateWallpapers() {
+        let theme = settings?.enabled == true ? wallpaper : nil
+        for display in displays { display.setWallpaper(theme) }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        displays.forEach { $0.close() }
+        displays.removeAll()
+        WinterWallpapers.shared.restoreLegacyWallpapers()
     }
 
     private func scanWindows() {
         guard let settings, settings.enabled else { return }
         lastWindowScan = ProcessInfo.processInfo.systemUptime
-        guard settings.windowSnow || settings.dockSnow || settings.layer == .behind else {
-            for display in displays { display.scene.setLedges([]) }
+        guard settings.windowSnow || settings.dockSnow || settings.automaticGifts || settings.layer == .behind else {
+            for display in displays {
+                display.scene.setLedges([])
+                display.scene.setDockTarget(nil)
+            }
             return
         }
 
@@ -150,8 +182,12 @@ final class SnowDesktop {
         }
         let dockWindows = windows.filter { $0.owner == "Dock" && $0.layer >= 15 && $0.layer <= 24 }
         let dockPreferences = UserDefaults(suiteName: "com.apple.dock")
+        let detectedDocks = displays.map {
+            dockFrame(on: $0.screen, candidates: dockWindows, preferences: dockPreferences)
+        }
+        let hasVisibleDock = detectedDocks.contains { $0 != nil }
 
-        for display in displays {
+        for (index, display) in displays.enumerated() {
             let frame = display.panel.frame
             var ledges: [SnowLedge] = []
             if settings.windowSnow {
@@ -174,12 +210,14 @@ final class SnowDesktop {
                 }
             }
 
-            if settings.dockSnow,
-               let dockFrame = dockFrame(on: display.screen, candidates: dockWindows, preferences: dockPreferences) {
-                let local = dockFrame.offsetBy(dx: -frame.minX, dy: -frame.minY)
-                ledges.append(SnowLedge(id: 0, frame: local, spans: [4...(max(4, local.width - 4))], isDock: true))
+            let localDock = detectedDocks[index]?.offsetBy(dx: -frame.minX, dy: -frame.minY)
+            if settings.dockSnow, let localDock {
+                ledges.append(SnowLedge(id: 0, frame: localDock,
+                                       spans: [4...(max(4, localDock.width - 4))], isDock: true))
             }
             display.scene.setLedges(ledges)
+            let bottomCenter = CGRect(x: frame.width * 0.31, y: 0, width: frame.width * 0.38, height: 12)
+            display.scene.setDockTarget(localDock ?? (!hasVisibleDock && index == 0 ? bottomCenter : nil))
         }
     }
 
@@ -325,10 +363,14 @@ private final class SnowDisplay: NSObject {
     private var isRemoveButtonVisible = false
     private let removeButtonSize: CGFloat = 20
     private var snowLayer: SnowLayer = .front
+    private var wallpaperPanel: OverlayPanel?
+    private var wallpaperTheme: WinterWallpaper?
     private weak var hoveredBall: SnowballPile?
     private var isBallControlVisible = false
     private var draggingBall: SnowballPile?
     private var grabOffset = CGPoint.zero
+    private var grabPoint = CGPoint.zero
+    private var movedBall = false
 
     private lazy var snowballProxy: SnowballDragView = {
         let view = SnowballDragView()
@@ -350,6 +392,7 @@ private final class SnowDisplay: NSObject {
         panel.animationBehavior = .none
         panel.level = NSWindow.Level(rawValue: self.panel.level.rawValue + 1)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.ignoresMouseEvents = false
         panel.contentView = snowballProxy
         return panel
     }()
@@ -423,6 +466,40 @@ private final class SnowDisplay: NSObject {
         panel.orderFrontRegardless()
     }
 
+    func setWallpaper(_ theme: WinterWallpaper?) {
+        guard theme != wallpaperTheme else { return }
+        guard let theme, let image = WinterWallpapers.shared.desktopImage(for: theme) else {
+            wallpaperPanel?.close()
+            wallpaperPanel = nil
+            wallpaperTheme = nil
+            return
+        }
+        let frame = screen.frame
+        let background = wallpaperPanel ?? OverlayPanel(
+            contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered, defer: false, screen: screen
+        )
+        background.setFrame(frame, display: false)
+        background.hasShadow = false
+        background.isMovable = false
+        background.ignoresMouseEvents = true
+        background.hidesOnDeactivate = false
+        background.isReleasedWhenClosed = false
+        background.animationBehavior = .none
+        background.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        background.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) - 3)
+
+        let picture = NSView(frame: CGRect(origin: .zero, size: frame.size))
+        picture.wantsLayer = true
+        picture.layer?.contents = image
+        picture.layer?.contentsGravity = .resizeAspectFill
+        picture.layer?.masksToBounds = true
+        background.contentView = picture
+        background.orderFrontRegardless()
+        wallpaperPanel = background
+        wallpaperTheme = theme
+    }
+
     func apply(_ settings: SnowSettings) {
         scene.apply(settings)
         guard snowLayer != settings.layer else { return }
@@ -443,9 +520,12 @@ private final class SnowDisplay: NSObject {
         panel.orderFrontRegardless()
     }
 
-    func updateSnowballControl(at pointer: CGPoint, blocked: Bool) -> Bool {
-        if draggingBall != nil { return true }
-        if blocked, isBallControlVisible, snowballPanel.frame.contains(pointer) { return true }
+    func updateSnowballControl(at pointer: CGPoint, blocked: Bool, buttonPressed: Bool) -> Bool {
+        if draggingBall != nil {
+            if buttonPressed { return true }
+            finishSnowballDrag()
+        }
+        if buttonPressed { return isBallControlVisible && snowballPanel.frame.contains(pointer) }
         let frame = self.panel.frame
         guard !blocked, frame.contains(pointer),
               let target = scene.snowball(at: CGPoint(x: pointer.x - frame.minX, y: pointer.y - frame.minY)) else {
@@ -473,13 +553,16 @@ private final class SnowDisplay: NSObject {
         grabOffset = CGPoint(x: pointer.x - snowballPanel.frame.midX,
                              y: pointer.y - snowballPanel.frame.minY)
         draggingBall = pile
+        grabPoint = pointer
+        movedBall = false
         NSCursor.closedHand.push()
-        moveSnowballDrag()
     }
 
     private func moveSnowballDrag() {
         guard let pile = draggingBall else { return }
         let pointer = NSEvent.mouseLocation
+        guard movedBall || hypot(pointer.x - grabPoint.x, pointer.y - grabPoint.y) > 3 else { return }
+        movedBall = true
         scene.moveSnowball(pile, to: CGPoint(x: pointer.x - panel.frame.minX - grabOffset.x,
                                               y: pointer.y - panel.frame.minY - grabOffset.y))
     }
@@ -487,7 +570,7 @@ private final class SnowDisplay: NSObject {
     private func finishSnowballDrag() {
         guard let pile = draggingBall else { return }
         moveSnowballDrag()
-        scene.dropSnowball(pile)
+        if movedBall { scene.dropSnowball(pile) }
         draggingBall = nil
         NSCursor.pop()
         hideSnowballControl()
@@ -537,6 +620,7 @@ private final class SnowDisplay: NSObject {
     }
 
     func close() {
+        setWallpaper(nil)
         finishSnowballDrag()
         hideSnowballControl()
         hideRemoveButton()
@@ -554,6 +638,16 @@ private final class SnowballDragView: NSView {
     override func mouseDragged(with event: NSEvent) { onDrag?() }
     override func mouseUp(with event: NSEvent) { onUp?() }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // A nearly transparent patch gives the WindowServer a hit region above the snowball.
+        NSColor.white.withAlphaComponent(0.025).setFill()
+        let bottom = NSRect(x: bounds.midX - 30, y: 0, width: 60, height: 60)
+        NSBezierPath(ovalIn: bottom).fill()
+        if bounds.height > 65 {
+            NSBezierPath(ovalIn: NSRect(x: bounds.midX - 25, y: 51, width: 46, height: 46)).fill()
+        }
+    }
 }
 
 private final class DecorationRemoveButton: NSButton {

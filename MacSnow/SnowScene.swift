@@ -13,12 +13,14 @@ final class SnowScene: SKScene {
         id: 0, frame: CGRect(x: 0, y: 0, width: 1, height: 2), spans: [], isDock: false
     ), initialDepth: 3.8)
     private var fallingSnow: [FallingSnow] = []
-    private var emitters: [SKEmitterNode] = []
+    private var weatherFlakes: [[WeatherFlake]] = [[], [], []]
+    private var dockTarget: CGRect?
+    private var automaticGifts = false
+    private var nextGiftShower: TimeInterval = 30
     private var ledges: [CGWindowID: Bank] = [:]
     private var activeLedges: [SnowLedge] = []
     private var density: CGFloat = 1
     private var wind: CGFloat = 0.22
-    private var windTarget: CGFloat = 0.22
     private var reducedMotion = false
     private var enabled = true
     private var previousTime: TimeInterval?
@@ -40,7 +42,7 @@ final class SnowScene: SKScene {
         floor.spans = [0...size.width]
         floor.redraw()
         surfaces.addChild(floor.node)
-        makeWeather()
+        layoutWeather()
     }
 
     required init?(coder: NSCoder) { nil }
@@ -55,7 +57,13 @@ final class SnowScene: SKScene {
 
     func apply(_ settings: SnowSettings) {
         density = CGFloat(settings.intensity) * 1.8
-        windTarget = CGFloat(settings.wind) * settings.direction.sign
+        wind = CGFloat(settings.wind) * settings.direction.sign
+        let shouldDropGifts = settings.automaticGifts && settings.enabled
+        if automaticGifts != shouldDropGifts {
+            automaticGifts = shouldDropGifts
+            nextGiftShower = sceneTime + 30
+            if !shouldDropGifts { effects.childNode(withName: "gift-shower")?.removeFromParent() }
+        }
         let quiet = settings.quietMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if lightsShown != settings.holidayLights || reducedMotion != quiet {
             lightsShown = settings.holidayLights
@@ -83,40 +91,57 @@ final class SnowScene: SKScene {
         }
     }
 
-    private func makeWeather() {
+    private func layoutWeather() {
+        guard size.width > 0, size.height > 0 else { return }
+        let area = min(1.65, max(0.40, size.width * size.height / 1_450_000))
+        let baseCounts: [CGFloat] = [164, 106, 27]
+        let speeds: [CGFloat] = [52, 94, 145]
+        let diameters: [CGFloat] = [4.1, 6.6, 10.7]
+        let opacities: [CGFloat] = [0.48, 0.77, 0.57]
+
         for (layer, texture) in SnowArtwork.weatherTextures.enumerated() {
-            let emitter = SKEmitterNode()
-            emitter.particleTexture = texture
-            emitter.particleBlendMode = .alpha
-            emitter.particleColorBlendFactor = 0
-            emitter.particleLifetimeRange = 2
-            emitter.particlePositionRange = CGVector(dx: 0, dy: 55)
-            emitter.emissionAngle = -.pi / 2
-            emitter.emissionAngleRange = [0.19, 0.23, 0.32][layer]
-            emitter.particleSpeed = [38, 69, 108][layer]
-            emitter.particleSpeedRange = [19, 41, 67][layer]
-            emitter.particleRotationRange = .pi * 2
-            emitter.particleRotationSpeed = [-0.08, 0.12, -0.10][layer]
-            emitter.particleScale = [0.35, 0.53, 0.69][layer]
-            emitter.particleScaleRange = [0.29, 0.48, 0.65][layer]
-            emitter.particleAlphaSequence = SKKeyframeSequence(
-                keyframeValues: [0, [0.45, 0.81, 0.42][layer], [0.35, 0.68, 0.34][layer], 0],
-                times: [0, 0.05, 0.87, 1]
-            )
-            weather.addChild(emitter)
-            emitters.append(emitter)
+            let count = Int(baseCounts[layer] * area * density * (reducedMotion ? 0.42 : 1))
+            while weatherFlakes[layer].count > count {
+                weatherFlakes[layer].removeLast().sprite.removeFromParent()
+            }
+            while weatherFlakes[layer].count < count {
+                let diameter = diameters[layer] * .random(in: 0.57...1.25)
+                let sprite = SKSpriteNode(texture: texture, size: CGSize(width: diameter, height: diameter))
+                sprite.position = CGPoint(x: .random(in: 0...size.width), y: .random(in: 0...size.height))
+                sprite.alpha = opacities[layer] * .random(in: 0.60...1)
+                weather.addChild(sprite)
+                weatherFlakes[layer].append(WeatherFlake(
+                    sprite: sprite, descent: speeds[layer] * .random(in: 0.73...1.28),
+                    drag: .random(in: 0.72...1.22), phase: .random(in: 0...(.pi * 2))
+                ))
+            }
         }
-        layoutWeather()
-        for emitter in emitters { emitter.advanceSimulationTime(emitter.particleLifetime * 0.84) }
     }
 
-    private func layoutWeather() {
-        let area = min(1.9, max(0.48, size.width * size.height / 1_450_000))
-        for (layer, emitter) in emitters.enumerated() {
-            emitter.position = CGPoint(x: size.width / 2, y: size.height + 34)
-            emitter.particlePositionRange.dx = size.width + 500
-            emitter.particleLifetime = min(36, max(10, size.height / emitter.particleSpeed + 5))
-            emitter.particleBirthRate = [44, 23, 5][layer] * area * density * (reducedMotion ? 0.33 : 1)
+    private func advanceWeather(by delta: CGFloat) {
+        let speed = abs(wind)
+        let verticalRate = (0.41 + 1.36 * speed) * (reducedMotion ? 0.63 : 1)
+        let crosswind = (wind == 0 ? 0 : (wind < 0 ? -1.0 : 1.0) * (8 + speed * 150))
+            * (reducedMotion ? 0.52 : 1)
+        let gustTime = sceneTime * 1.4
+        let margin: CGFloat = 14
+        let width = size.width + margin * 2
+        for layer in weatherFlakes {
+            for flake in layer {
+                var position = flake.sprite.position
+                let sway = sin(gustTime + flake.phase) * min(4, abs(crosswind) * 0.2)
+                position.x += (crosswind * flake.drag + sway) * delta
+                position.y -= flake.descent * verticalRate * delta
+                if position.y < -margin {
+                    position.y += size.height + margin * 2
+                    position.x = .random(in: -margin...(size.width + margin))
+                } else if position.x < -margin {
+                    position.x += width
+                } else if position.x > size.width + margin {
+                    position.x -= width
+                }
+                flake.sprite.position = position
+            }
         }
     }
 
@@ -133,13 +158,10 @@ final class SnowScene: SKScene {
         guard enabled else { return }
         sceneTime += delta
 
-        wind += (windTarget - wind) * min(1, delta * 4)
-        for (layer, emitter) in emitters.enumerated() {
-            let gust = reducedMotion ? 0 : sin(sceneTime * 0.31 + Double(layer) * 0.82)
-            let draft = wind * (reducedMotion ? 0.35 : 0.74)
-            emitter.position.x = size.width / 2 - 170 * wind
-            emitter.emissionAngle = -.pi / 2 + draft + gust * [0.032, 0.056, 0.071][layer] * abs(wind)
-            emitter.xAcceleration = wind * (reducedMotion ? 0.4 : 5.2)
+        advanceWeather(by: delta)
+        if automaticGifts && sceneTime >= nextGiftShower {
+            nextGiftShower = sceneTime + 30
+            showerGifts()
         }
 
         advanceFallingSnow(by: delta)
@@ -291,13 +313,21 @@ final class SnowScene: SKScene {
 
     func dropSnowball(_ pile: SnowballPile) {
         let point = pile.position
-        guard let other = snowballs.first(where: {
-            guard $0 !== pile, let position = visibleOrigin(of: $0) else { return false }
-            return abs(point.x - position.x) < 40 && abs(point.y - position.y) < $0.height + 30
-        }), let origin = visibleOrigin(of: other) else {
+        let matches = snowballs.compactMap { other -> (pile: SnowballPile, origin: CGPoint, score: CGFloat)? in
+            guard other !== pile, pile.count + other.count <= 3,
+                  let origin = visibleOrigin(of: other) else { return nil }
+            let horizontal = abs(point.x - origin.x)
+            let landingHeight = origin.y + other.height - 17
+            let vertical = abs(point.y - landingHeight)
+            let overlaps = point.y + pile.height >= origin.y + 11 && point.y <= landingHeight + 33
+            guard horizontal < 42, overlaps else { return nil }
+            return (other, origin, horizontal + vertical * 0.65)
+        }
+        guard let match = matches.min(by: { $0.score < $1.score }) else {
             placeSnowball(pile, at: point)
             return
         }
+        let (other, origin, _) = match
         let count = pile.count + other.count
         let parent = other.parent
         let rest = other.position
@@ -506,6 +536,41 @@ final class SnowScene: SKScene {
         }, .removeFromParent()]))
     }
 
+    func setDockTarget(_ frame: CGRect?) {
+        dockTarget = frame
+    }
+
+    private func showerGifts() {
+        guard let dock = dockTarget, dock.width > 50 else { return }
+        effects.childNode(withName: "gift-shower")?.removeFromParent()
+        let shower = SKNode()
+        shower.name = "gift-shower"
+        effects.addChild(shower)
+        let count = Int.random(in: 4...5)
+        for index in 0..<count {
+            let fraction = CGFloat(index + 1) / CGFloat(count + 1)
+            let x = dock.minX + dock.width * fraction
+            let target = CGPoint(x: x, y: dock.maxY + 3)
+            let gift = SnowArtwork.gift()
+            gift.setScale(CGFloat.random(in: 1.00...1.32))
+            gift.position = reducedMotion ? target : CGPoint(x: x + .random(in: -32...32), y: size.height - 4)
+            gift.alpha = 0
+            shower.addChild(gift)
+            let duration = reducedMotion ? 0.22 : Double.random(in: 1.35...1.85)
+            let fall = SKAction.move(to: target, duration: duration)
+            fall.timingMode = .easeIn
+            let spin = SKAction.rotate(toAngle: reducedMotion ? 0 : .random(in: -0.32...0.32), duration: duration)
+            let settle = SKAction.rotate(toAngle: 0, duration: 0.20)
+            settle.timingMode = .easeOut
+            gift.run(.sequence([
+                .wait(forDuration: Double(index) * 0.18),
+                .group([fall, spin, .fadeIn(withDuration: 0.25)]), settle,
+                .wait(forDuration: 12), .fadeOut(withDuration: 0.5), .removeFromParent()
+            ]))
+        }
+        shower.run(.sequence([.wait(forDuration: 17), .removeFromParent()]))
+    }
+
     private func gondola() {
         guard effects.childNode(withName: "gondola") == nil else { return }
         let width = size.width
@@ -535,7 +600,7 @@ final class SnowScene: SKScene {
         }
 
         let car = SnowArtwork.gondola()
-        car.setScale(1.20)
+        car.setScale(1.64)
         car.position = cablePosition(reducedMotion ? 0.5 : 0)
         car.zPosition = 1
         ride.addChild(car)
@@ -554,7 +619,7 @@ final class SnowScene: SKScene {
 
     private func deliver() {
         guard effects.childNode(withName: "sleigh") == nil else { return }
-        let dock = activeLedges.first(where: \.isDock)?.frame
+        let dock = dockTarget ?? activeLedges.first(where: \.isDock)?.frame
         let target = CGPoint(x: dock?.midX ?? size.width * 0.57, y: (dock?.maxY ?? 12) + 3)
         let release = CGPoint(x: target.x, y: size.height * 0.74)
         if reducedMotion {
@@ -563,12 +628,12 @@ final class SnowScene: SKScene {
         }
 
         let sleigh = SnowArtwork.sleigh()
-        sleigh.setScale(1.24)
+        sleigh.setScale(1.66)
         sleigh.name = "sleigh"
-        sleigh.position = CGPoint(x: size.width + 190, y: size.height * 0.79)
+        sleigh.position = CGPoint(x: size.width + 265, y: size.height * 0.79)
         effects.addChild(sleigh)
         let enter = SKAction.move(to: release, duration: max(1.3, (size.width - target.x) / 300))
-        let leave = SKAction.move(to: CGPoint(x: -245, y: size.height * 0.82),
+        let leave = SKAction.move(to: CGPoint(x: -305, y: size.height * 0.82),
                                   duration: max(1.5, target.x / 265))
         sleigh.run(.sequence([enter, .run { [weak self] in self?.dropGift(from: release, to: target) },
                               leave, .removeFromParent()]))
@@ -653,6 +718,13 @@ final class SnowballPile: SKNode {
 struct SnowballTarget {
     let pile: SnowballPile
     let origin: CGPoint
+}
+
+private struct WeatherFlake {
+    let sprite: SKSpriteNode
+    let descent: CGFloat
+    let drag: CGFloat
+    let phase: CGFloat
 }
 
 private struct FallingSnow {

@@ -44,12 +44,21 @@ final class WinterWallpapers: ObservableObject {
     static let shared = WinterWallpapers()
 
     @Published private(set) var selection: WinterWallpaper?
-    @Published private(set) var canRestore = false
-    @Published private(set) var message: String?
     private var previews: [WinterWallpaper: NSImage] = [:]
+    private var loadedWallpaper: (theme: WinterWallpaper, image: CGImage)?
     private let workspace = NSWorkspace.shared
     private let defaults = UserDefaults.standard
     private let backupKey = "originalDesktopWallpapers"
+    private let selectionKey = "selectedMacSnowWallpaper"
+
+    private init() {
+        if let stored = defaults.string(forKey: selectionKey) {
+            selection = WinterWallpaper(rawValue: stored)
+        } else if let screen = NSScreen.main {
+            selection = managedWallpaper(at: workspace.desktopImageURL(for: screen))
+            defaults.set(selection?.rawValue ?? "", forKey: selectionKey)
+        }
+    }
 
     func preview(for wallpaper: WinterWallpaper) -> NSImage? {
         if let cached = previews[wallpaper] { return cached }
@@ -65,54 +74,31 @@ final class WinterWallpapers: ObservableObject {
         return preview
     }
 
-    func refresh() {
-        let screens = NSScreen.screens
-        let currentWallpapers = screens.map { screen in
-            managedWallpaper(at: workspace.desktopImageURL(for: screen))
-        }
-        let first = currentWallpapers.first ?? nil
-        selection = currentWallpapers.allSatisfy { $0 == first } ? first : nil
-
-        let backups = readBackups()
-        canRestore = zip(screens, currentWallpapers).contains { screen, wallpaper in
-            wallpaper != nil && backups[displayKey(screen)] != nil
-        }
-    }
-
     func apply(_ wallpaper: WinterWallpaper) {
-        message = nil
-        do {
-            let destination = try install(wallpaper)
-            var backups = readBackups()
-            var failures = 0
-            for screen in NSScreen.screens {
-                let key = displayKey(screen)
-                let original = workspace.desktopImageURL(for: screen)
-                let originalOptions = workspace.desktopImageOptions(for: screen) ?? [:]
-                do {
-                    try workspace.setDesktopImageURL(destination, for: screen, options: [
-                        .imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue,
-                        .allowClipping: true
-                    ])
-                    if managedWallpaper(at: original) == nil {
-                        backups[key] = original.map { WallpaperBackup(url: $0, options: originalOptions) }
-                    }
-                } catch {
-                    failures += 1
-                }
-            }
-            saveBackups(backups)
-            refresh()
-            if failures > 0 { message = "macOS couldn’t change the wallpaper on \(failures) display(s)." }
-        } catch {
-            message = "MacSnow couldn’t load this wallpaper."
-        }
+        defaults.set(wallpaper.rawValue, forKey: selectionKey)
+        selection = wallpaper
     }
 
     func restore() {
-        message = nil
+        defaults.set("", forKey: selectionKey)
+        selection = nil
+        restoreLegacyWallpapers()
+    }
+
+    func desktopImage(for wallpaper: WinterWallpaper) -> CGImage? {
+        if let loadedWallpaper, loadedWallpaper.theme == wallpaper { return loadedWallpaper.image }
+        guard let url = wallpaper.imageURL,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        loadedWallpaper = (wallpaper, image)
+        return image
+    }
+
+    // Earlier versions used the system wallpaper API. Restore any originals they saved.
+    func restoreLegacyWallpapers() {
         var backups = readBackups()
-        var failures = 0
+        guard !backups.isEmpty else { return }
+        var changed = false
         for screen in NSScreen.screens {
             let key = displayKey(screen)
             guard managedWallpaper(at: workspace.desktopImageURL(for: screen)) != nil,
@@ -120,24 +106,12 @@ final class WinterWallpapers: ObservableObject {
             do {
                 try workspace.setDesktopImageURL(original.url, for: screen, options: original.options)
                 backups.removeValue(forKey: key)
+                changed = true
             } catch {
-                failures += 1
+                // Keep the saved original so the next desktop change can retry.
             }
         }
-        saveBackups(backups)
-        refresh()
-        if failures > 0 { message = "macOS couldn’t restore the wallpaper on \(failures) display(s)." }
-    }
-
-    private func install(_ wallpaper: WinterWallpaper) throws -> URL {
-        guard let source = wallpaper.imageURL else { throw CocoaError(.fileNoSuchFile) }
-        let destination = try storageDirectory().appendingPathComponent(source.lastPathComponent)
-        let manager = FileManager.default
-        try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if !manager.fileExists(atPath: destination.path) {
-            try manager.copyItem(at: source, to: destination)
-        }
-        return destination
+        if changed { saveBackups(backups) }
     }
 
     private func storageDirectory() throws -> URL {
@@ -179,17 +153,6 @@ private struct WallpaperBackup: Codable {
     let scaling: UInt?
     let clipping: Bool?
     let fill: [CGFloat]?
-
-    init(url: URL, options: [NSWorkspace.DesktopImageOptionKey: Any]) {
-        self.url = url
-        scaling = (options[.imageScaling] as? NSNumber)?.uintValue
-        clipping = (options[.allowClipping] as? NSNumber)?.boolValue
-        if let color = (options[.fillColor] as? NSColor)?.usingColorSpace(.sRGB) {
-            fill = [color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent]
-        } else {
-            fill = nil
-        }
-    }
 
     var options: [NSWorkspace.DesktopImageOptionKey: Any] {
         var result: [NSWorkspace.DesktopImageOptionKey: Any] = [:]

@@ -20,6 +20,10 @@ final class SnowAppDelegate: NSObject, NSApplicationDelegate {
         start(using: .shared)
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        SnowDesktop.shared.stop()
+    }
+
     func start(using settings: SnowSettings) {
         SnowDesktop.shared.start(settings: settings)
     }
@@ -53,6 +57,7 @@ final class SnowSettings: ObservableObject {
     @Published var layer: SnowLayer { didSet { save(layer.rawValue, for: "layer") } }
     @Published var wind: Double { didSet { save(wind, for: "wind") } }
     @Published var holidayLights: Bool { didSet { save(holidayLights, for: "holidayLights") } }
+    @Published var automaticGifts: Bool { didSet { save(automaticGifts, for: "automaticGifts") } }
     @Published var windowSnow: Bool { didSet { save(windowSnow, for: "windowSnow") } }
     @Published var dockSnow: Bool { didSet { save(dockSnow, for: "dockSnow") } }
     @Published var shakeWindows: Bool { didSet { save(shakeWindows, for: "shakeWindows") } }
@@ -62,7 +67,7 @@ final class SnowSettings: ObservableObject {
         let defaults = UserDefaults.standard
         defaults.register(defaults: [
             "enabled": true, "wind": 0.22,
-            "holidayLights": true, "windowSnow": true, "dockSnow": true, "shakeWindows": true,
+            "holidayLights": true, "automaticGifts": true, "windowSnow": true, "dockSnow": true, "shakeWindows": true,
             "quietMotion": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         ])
         enabled = defaults.bool(forKey: "enabled")
@@ -77,6 +82,7 @@ final class SnowSettings: ObservableObject {
         layer = SnowLayer(rawValue: defaults.string(forKey: "layer") ?? "") ?? .front
         wind = min(1, max(0, defaults.double(forKey: "wind")))
         holidayLights = defaults.bool(forKey: "holidayLights")
+        automaticGifts = defaults.bool(forKey: "automaticGifts")
         windowSnow = defaults.bool(forKey: "windowSnow")
         dockSnow = defaults.bool(forKey: "dockSnow")
         shakeWindows = defaults.bool(forKey: "shakeWindows")

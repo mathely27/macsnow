@@ -168,6 +168,7 @@ struct SnowControls: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Overlay settings").font(.system(size: 13, weight: .semibold))
             Toggle("Holiday string lights", isOn: $settings.holidayLights)
+            Toggle("Automatic Dock gifts", isOn: $settings.automaticGifts)
             Toggle("Snow on windows", isOn: $settings.windowSnow)
             Toggle("Snow on Dock", isOn: $settings.dockSnow)
             Toggle("Shake snow by moving windows", isOn: $settings.shakeWindows)
@@ -207,7 +208,7 @@ struct SnowControls: View {
             }
             .frame(height: 328)
             .accessibilityLabel("Winter wallpapers")
-            if wallpapers.canRestore {
+            if wallpapers.selection != nil {
                 Button {
                     wallpapers.restore()
                 } label: {
@@ -217,15 +218,10 @@ struct SnowControls: View {
                 .font(.system(size: 11))
                 .foregroundStyle(ice)
             }
-            if let message = wallpapers.message {
-                Text(message).font(.system(size: 11)).foregroundStyle(.orange)
-            } else {
-                Text("Applies to connected displays.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.63))
-            }
+            Text(settings.enabled ? "Shown on all desktops while MacSnow is on." : "Turns on with MacSnow.")
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.63))
         }
-        .onAppear { wallpapers.refresh() }
     }
 
     private func wallpaperTile(_ wallpaper: WinterWallpaper) -> some View {
