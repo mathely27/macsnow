@@ -49,7 +49,7 @@ final class SnowSettings: ObservableObject {
     static let shared = SnowSettings()
     private let defaults = UserDefaults.standard
 
-    @Published var showOptions = false
+    @Published var controlPanel: SnowControlPanel = .effects
     @Published var enabled: Bool { didSet { save(enabled, for: "enabled") } }
     @Published var snowfall: Snowfall { didSet { save(snowfall.rawValue, for: "snowfall") } }
     @Published var wind: Double { didSet { save(wind, for: "wind") } }

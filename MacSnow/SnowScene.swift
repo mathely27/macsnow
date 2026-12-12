@@ -2,12 +2,13 @@ import AppKit
 import SpriteKit
 
 final class SnowScene: SKScene {
+    private static let floorID = CGWindowID.max
     private let weather = SKNode()
     private let surfaces = SKNode()
     private let effects = SKNode()
     private let floor = Bank(ledge: SnowLedge(
         id: 0, frame: CGRect(x: 0, y: 0, width: 1, height: 2), spans: [], isDock: false
-    ), initialDepth: 0)
+    ), initialDepth: 3.8)
     private var fallingSnow: [FallingSnow] = []
     private var emitters: [SKEmitterNode] = []
     private var ledges: [CGWindowID: Bank] = [:]
@@ -15,7 +16,6 @@ final class SnowScene: SKScene {
     private var density: CGFloat = 1
     private var wind: CGFloat = 0.22
     private var reducedMotion = false
-    private var shakeWindows = true
     private var enabled = true
     private var previousTime: TimeInterval?
     private var sceneTime: TimeInterval = 0
@@ -32,6 +32,7 @@ final class SnowScene: SKScene {
         addChild(effects)
         floor.node.zPosition = 0
         floor.spans = [0...size.width]
+        floor.redraw()
         surfaces.addChild(floor.node)
         makeWeather()
     }
@@ -49,7 +50,6 @@ final class SnowScene: SKScene {
         density = settings.snowfall.density
         wind = CGFloat(settings.wind)
         reducedMotion = settings.quietMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        shakeWindows = settings.shakeWindows && !reducedMotion
         let changed = enabled != settings.enabled
         enabled = settings.enabled
         view?.preferredFramesPerSecond = reducedMotion ? 30 : 60
@@ -71,23 +71,23 @@ final class SnowScene: SKScene {
     }
 
     private func makeWeather() {
-        for layer in 0..<3 {
+        for (layer, texture) in SnowArtwork.weatherTextures.enumerated() {
             let emitter = SKEmitterNode()
-            emitter.particleTexture = layer == 1 ? SnowArtwork.flake : SnowArtwork.powder
+            emitter.particleTexture = texture
             emitter.particleBlendMode = .alpha
             emitter.particleColorBlendFactor = 0
             emitter.particleLifetimeRange = 2
             emitter.particlePositionRange = CGVector(dx: 0, dy: 55)
             emitter.emissionAngle = -.pi / 2
-            emitter.emissionAngleRange = 0.30
-            emitter.particleSpeed = [40, 69, 108][layer]
-            emitter.particleSpeedRange = [23, 38, 65][layer]
+            emitter.emissionAngleRange = [0.22, 0.45, 0.67][layer]
+            emitter.particleSpeed = [33, 67, 114][layer]
+            emitter.particleSpeedRange = [19, 41, 67][layer]
             emitter.particleRotationRange = .pi * 2
             emitter.particleRotationSpeed = [-0.7, 1.15, -0.83][layer]
-            emitter.particleScale = [0.075, 0.14, 0.30][layer]
-            emitter.particleScaleRange = [0.08, 0.17, 0.34][layer]
+            emitter.particleScale = [0.50, 0.74, 1.2][layer]
+            emitter.particleScaleRange = [0.67, 0.92, 1.4][layer]
             emitter.particleAlphaSequence = SKKeyframeSequence(
-                keyframeValues: [0, [0.43, 0.78, 0.64][layer], [0.31, 0.68, 0.52][layer], 0],
+                keyframeValues: [0, [0.45, 0.81, 0.42][layer], [0.35, 0.68, 0.34][layer], 0],
                 times: [0, 0.05, 0.87, 1]
             )
             weather.addChild(emitter)
@@ -100,11 +100,11 @@ final class SnowScene: SKScene {
     private func layoutWeather() {
         let area = min(1.9, max(0.48, size.width * size.height / 1_450_000))
         for (layer, emitter) in emitters.enumerated() {
-            emitter.position = CGPoint(x: size.width / 2 - 55, y: size.height + 20)
-            emitter.particlePositionRange.dx = size.width + 340
+            emitter.position = CGPoint(x: size.width / 2 - 95, y: size.height + 29)
+            emitter.particlePositionRange.dx = size.width + 420
             emitter.particleLifetime = min(36, max(10, size.height / emitter.particleSpeed + 5))
-            emitter.particleBirthRate = [35, 23, 10][layer] * area * density * (reducedMotion ? 0.33 : 1)
-            emitter.xAcceleration = reducedMotion ? 0 : wind * [2.3, 4.5, 8.0][layer]
+            emitter.particleBirthRate = [44, 23, 5][layer] * area * density * (reducedMotion ? 0.33 : 1)
+            emitter.emissionAngle = -.pi / 2 + (reducedMotion ? 0 : wind * 0.29)
         }
     }
 
@@ -117,7 +117,8 @@ final class SnowScene: SKScene {
         if !reducedMotion {
             for (layer, emitter) in emitters.enumerated() {
                 let gust = sin(sceneTime * 0.31 + Double(layer) * 0.82)
-                emitter.xAcceleration = (wind * 0.85 + gust * 0.21) * [3.5, 6.0, 10.0][layer]
+                emitter.emissionAngle = -.pi / 2 + wind * 0.32 + gust * [0.06, 0.13, 0.19][layer]
+                emitter.xAcceleration = wind * 2.5 + gust * [1.8, 3.4, 4.8][layer]
             }
         }
 
@@ -132,7 +133,10 @@ final class SnowScene: SKScene {
             let growth = elapsed * density * (ledge.isDock ? 0.45 : 0.34)
             bank.grow(by: growth, limit: target)
         }
-        floor.redrawIfNeeded()
+        floor.grow(by: elapsed * density * 0.14, limit: 12)
+        for decoration in effects.children.compactMap({ $0 as? WinterDecoration }) {
+            decoration.position.y = floor.node.position.y + floor.placementHeight(at: decoration.position.x)
+        }
     }
 
     func setLedges(_ snapshots: [SnowLedge]) {
@@ -149,7 +153,6 @@ final class SnowScene: SKScene {
         }
 
         activeLedges = snapshots
-        var shaken: [(id: CGWindowID, bank: Bank, kick: CGFloat)] = []
         for snapshot in snapshots {
             let bank: Bank
             if let existing = ledges[snapshot.id] {
@@ -161,15 +164,7 @@ final class SnowScene: SKScene {
             }
 
             let nextPosition = CGPoint(x: snapshot.frame.minX, y: snapshot.frame.maxY - 1)
-            if bank.node.position != nextPosition {
-                let shift = CGVector(dx: nextPosition.x - bank.node.position.x,
-                                     dy: nextPosition.y - bank.node.position.y)
-                if shakeWindows && !snapshot.isDock && !bank.node.isHidden
-                    && bank.detectShake(shift: shift, time: sceneTime) {
-                    shaken.append((snapshot.id, bank, -shift.dx * 3))
-                }
-                bank.node.position = nextPosition
-            }
+            bank.node.position = nextPosition
             if bank.spans != snapshot.spans {
                 bank.spans = snapshot.spans
                 bank.redraw()
@@ -178,7 +173,11 @@ final class SnowScene: SKScene {
             bank.lastSeen = sceneTime
             bank.node.isHidden = false
         }
-        for (id, bank, kick) in shaken { dislodge(bank, id: id, kick: kick) }
+    }
+
+    func shakeWindow(_ id: CGWindowID, kick: CGFloat) {
+        guard enabled, let bank = ledges[id], !bank.node.isHidden else { return }
+        dislodge(bank, id: id, kick: kick)
     }
 
     func perform(_ action: SnowAction) {
@@ -202,14 +201,18 @@ final class SnowScene: SKScene {
 
     private func place(_ kind: DecorationKind, artwork: SKNode, fraction: CGFloat) {
         let decoration = WinterDecoration(kind: kind, artwork: artwork)
-        let width = kind.bounds.width + 18
-        if let ledge = activeLedges.first(where: { $0.spans.contains { $0.upperBound - $0.lowerBound >= width } }),
-           let bank = ledges[ledge.id],
+        let width = decoration.hitBounds.width + 20
+        if let ledge = activeLedges.first(where: {
+            $0.frame.maxY + decoration.hitBounds.height + 14 < size.height
+                && $0.spans.contains { $0.upperBound - $0.lowerBound >= width }
+        }), let bank = ledges[ledge.id],
            let span = ledge.spans.max(by: { $0.upperBound - $0.lowerBound < $1.upperBound - $1.lowerBound }) {
-            decoration.position = CGPoint(x: span.lowerBound + (span.upperBound - span.lowerBound) * fraction, y: 3)
+            let x = span.lowerBound + (span.upperBound - span.lowerBound) * fraction
+            decoration.position = CGPoint(x: x, y: bank.placementHeight(at: x))
             bank.addDecoration(decoration)
         } else {
-            decoration.position = CGPoint(x: size.width * (0.15 + 0.70 * fraction), y: 14)
+            let x = size.width * (0.15 + 0.70 * fraction)
+            decoration.position = CGPoint(x: x, y: floor.node.position.y + floor.placementHeight(at: x))
             if effects.children.filter({ $0 is WinterDecoration }).count >= 8 {
                 effects.children.first(where: { $0 is WinterDecoration })?.removeFromParent()
             }
@@ -234,7 +237,7 @@ final class SnowScene: SKScene {
             if node === self {
                 let origin = decoration.convert(.zero, to: self)
                 return DecorationTarget(decoration: decoration,
-                                        bounds: decoration.kind.bounds.offsetBy(dx: origin.x, dy: origin.y))
+                                        bounds: decoration.hitBounds.offsetBy(dx: origin.x, dy: origin.y))
             }
             ancestor = node.parent
         }
@@ -252,8 +255,10 @@ final class SnowScene: SKScene {
     private func collisionSurfaces() -> [SnowLandingSurface] {
         activeLedges.compactMap { ledge in
             guard let bank = ledges[ledge.id] else { return nil }
-            return SnowLandingSurface(id: ledge.id, origin: bank.node.position, spans: bank.spans)
-        }
+            return SnowLandingSurface(id: ledge.id, origin: bank.node.position, spans: bank.spans,
+                                      crest: bank.crestHeight)
+        } + [SnowLandingSurface(id: Self.floorID, origin: floor.node.position,
+                                spans: floor.spans, crest: floor.crestHeight)]
     }
 
     private func dislodge(_ bank: Bank, id: CGWindowID, kick: CGFloat = 0) {
@@ -261,6 +266,10 @@ final class SnowScene: SKScene {
         guard !releases.isEmpty else { return }
         let collisionSurfaces = collisionSurfaces()
         let origin = bank.node.position
+        if !reducedMotion, let first = releases.first, let last = releases.last {
+            let center = CGPoint(x: origin.x + (first.x + last.x) / 2, y: origin.y + 4)
+            snowDust(at: center, width: last.x - first.x, scale: 0.14, kick: kick * 0.27)
+        }
         for release in releases {
             let start = CGPoint(x: origin.x + release.x, y: origin.y + release.depth)
             if reducedMotion || fallingSnow.count >= 240 {
@@ -271,17 +280,17 @@ final class SnowScene: SKScene {
                 continue
             }
 
-            let node = SKSpriteNode(texture: SnowArtwork.powder)
-            let diameter = min(19, max(4, sqrt(release.amount) * 1.6))
+            let node = SKSpriteNode(texture: SnowArtwork.looseSnow)
+            let diameter = min(15, max(3.5, sqrt(release.amount) * 1.38))
             node.size = CGSize(width: diameter, height: diameter * CGFloat.random(in: 0.65...0.94))
             node.position = start
-            node.alpha = CGFloat.random(in: 0.73...1)
+            node.alpha = CGFloat.random(in: 0.78...1)
             node.zRotation = CGFloat.random(in: -.pi ... .pi)
             effects.addChild(node)
             fallingSnow.append(FallingSnow(
                 node: node, source: id, sourceY: origin.y, amount: release.amount,
-                velocity: CGVector(dx: max(-115, min(115, kick)) + CGFloat.random(in: -37...37),
-                                   dy: CGFloat.random(in: 32...89)),
+                velocity: CGVector(dx: max(-50, min(50, kick)) + CGFloat.random(in: -27...27),
+                                   dy: CGFloat.random(in: 26...79)),
                 spin: CGFloat.random(in: -3.5...3.5)
             ))
         }
@@ -296,7 +305,7 @@ final class SnowScene: SKScene {
             let previous = parcel.node.position
             let drag = max(0, 1 - delta * 1.1)
             parcel.velocity.dx = parcel.velocity.dx * drag + wind * delta * 17
-            parcel.velocity.dy -= 590 * delta
+            parcel.velocity.dy = max(-570, parcel.velocity.dy - 680 * delta)
             let next = CGPoint(
                 x: min(size.width - 2, max(2, previous.x + parcel.velocity.dx * delta)),
                 y: previous.y + parcel.velocity.dy * delta
@@ -305,6 +314,9 @@ final class SnowScene: SKScene {
                                              excluding: parcel.source, surfaces: collisionSurfaces)
             if hit != nil || next.y <= floor.node.position.y {
                 deposit(parcel.amount, hit: hit, x: next.x)
+                if parcel.amount > 57, let hit, effects.children.count < 80, !reducedMotion {
+                    snowDust(at: hit.point, width: 5, scale: 0.09, kick: parcel.velocity.dx * 0.2)
+                }
                 parcel.node.removeFromParent()
             } else {
                 parcel.node.position = next
@@ -316,11 +328,34 @@ final class SnowScene: SKScene {
     }
 
     private func deposit(_ amount: CGFloat, hit: SnowLandingSurface.Hit?, x: CGFloat) {
-        if let hit, let bank = ledges[hit.id] {
-            bank.deposit(amount, at: hit.localX)
+        if let hit {
+            let bank = hit.id == Self.floorID ? floor : ledges[hit.id]
+            bank?.deposit(amount, at: hit.localX)
         } else {
             floor.deposit(amount, at: x)
         }
+    }
+
+    private func snowDust(at point: CGPoint, width: CGFloat, scale: CGFloat, kick: CGFloat) {
+        let dust = SKEmitterNode()
+        dust.position = point
+        dust.particleTexture = SnowArtwork.looseSnow
+        dust.numParticlesToEmit = width > 20 ? min(70, Int(width / 8) + 10) : 5
+        dust.particleBirthRate = 520
+        dust.particlePositionRange = CGVector(dx: width, dy: 2)
+        dust.particleLifetime = 0.32
+        dust.particleLifetimeRange = 0.24
+        dust.particleSpeed = 31
+        dust.particleSpeedRange = 34
+        dust.emissionAngle = .pi / 2 - kick * 0.025
+        dust.emissionAngleRange = .pi * 0.87
+        dust.yAcceleration = -115
+        dust.particleScale = scale
+        dust.particleScaleRange = scale * 1.2
+        dust.particleAlpha = 0.68
+        dust.particleAlphaSpeed = -1.8
+        effects.addChild(dust)
+        dust.run(.sequence([.wait(forDuration: 0.65), .removeFromParent()]))
     }
 
     private func plow() {
@@ -442,8 +477,8 @@ enum DecorationKind {
 
     var bounds: CGRect {
         switch self {
-        case .snowman: CGRect(x: -33, y: 0, width: 66, height: 92)
-        case .tree: CGRect(x: -32, y: 0, width: 64, height: 102)
+        case .snowman: CGRect(x: -43, y: 0, width: 86, height: 134)
+        case .tree: CGRect(x: -48, y: 0, width: 96, height: 158)
         }
     }
 
@@ -457,10 +492,16 @@ enum DecorationKind {
 
 final class WinterDecoration: SKNode {
     let kind: DecorationKind
+    let hitBounds: CGRect
     var isRemoving = false
 
     init(kind: DecorationKind, artwork: SKNode) {
         self.kind = kind
+        if let sprite = artwork.children.first as? SKSpriteNode {
+            hitBounds = CGRect(x: -sprite.size.width / 2, y: 0, width: sprite.size.width, height: sprite.size.height)
+        } else {
+            hitBounds = kind.bounds
+        }
         super.init()
         addChild(artwork)
     }
@@ -486,11 +527,13 @@ struct SnowLandingSurface {
     struct Hit {
         let id: CGWindowID
         let localX: CGFloat
+        let point: CGPoint
     }
 
     let id: CGWindowID
     let origin: CGPoint
     let spans: [ClosedRange<CGFloat>]
+    var crest: (CGFloat) -> CGFloat = { _ in 0 }
 
     static func hit(from previous: CGPoint, to next: CGPoint, below sourceY: CGFloat,
                     excluding source: CGWindowID, surfaces: [SnowLandingSurface]) -> Hit? {
@@ -498,13 +541,27 @@ struct SnowLandingSurface {
         var top = -CGFloat.infinity
         var hit: Hit?
         for surface in surfaces where surface.id != source && surface.origin.y < sourceY - 0.5 {
-            let y = surface.origin.y
-            guard y > top, y <= previous.y, y >= next.y else { continue }
-            let progress = (previous.y - y) / (previous.y - next.y)
-            let localX = previous.x + progress * (next.x - previous.x) - surface.origin.x
-            guard surface.spans.contains(where: { $0.contains(localX) }) else { continue }
+            guard surface.origin.y + 32 >= next.y, surface.origin.y <= previous.y else { continue }
+            let localStart = previous.x - surface.origin.x
+            let localEnd = next.x - surface.origin.x
+            let startHeight = surface.origin.y + surface.crest(localStart)
+            let endHeight = surface.origin.y + surface.crest(localEnd)
+            let above = previous.y - startHeight
+            let below = next.y - endHeight
+            let progress: CGFloat
+            if above < 0, previous.y >= surface.origin.y - 0.5 {
+                // Other flakes may have raised the crest since the preceding frame.
+                progress = 0
+            } else if above >= 0, below <= 0, above > below {
+                progress = above / (above - below)
+            } else {
+                continue
+            }
+            let localX = localStart + progress * (localEnd - localStart)
+            let y = progress == 0 ? startHeight : previous.y + progress * (next.y - previous.y)
+            guard y > top, surface.spans.contains(where: { $0.contains(localX) }) else { continue }
             top = y
-            hit = Hit(id: surface.id, localX: localX)
+            hit = Hit(id: surface.id, localX: localX, point: CGPoint(x: surface.origin.x + localX, y: y))
         }
         return hit
     }
@@ -528,23 +585,20 @@ private final class Bank {
     }
     var lastSeen: TimeInterval = 0
     var clearedThrough: CGFloat?
-    private var direction = CGVector.zero
-    private var lastShift: TimeInterval = 0
-    private var reversals: Int = 0
 
-    init(ledge: SnowLedge, initialDepth: CGFloat = 3.2) {
+    init(ledge: SnowLedge, initialDepth: CGFloat = 4.6) {
         spans = ledge.spans
         depth = initialDepth
         seed = CGFloat(ledge.id % 97) * 0.36
         node.position = CGPoint(x: ledge.frame.minX, y: ledge.frame.maxY - 1)
         node.zPosition = ledge.isDock ? 3 : 1
-        crest.fillColor = NSColor(calibratedRed: 0.93, green: 0.97, blue: 1, alpha: 0.98)
-        underside.fillColor = NSColor(calibratedRed: 0.64, green: 0.78, blue: 0.91, alpha: 0.96)
-        highlight.strokeColor = .white.withAlphaComponent(0.78)
-        highlight.lineWidth = 0.7
+        crest.fillColor = NSColor(calibratedRed: 0.89, green: 0.95, blue: 0.99, alpha: 0.98)
+        underside.fillColor = NSColor(calibratedRed: 0.57, green: 0.72, blue: 0.87, alpha: 0.56)
+        highlight.strokeColor = .white.withAlphaComponent(0.67)
+        highlight.lineWidth = 0.85
         crest.strokeColor = .clear
         underside.strokeColor = .clear
-        underside.zPosition = -1
+        underside.zPosition = 0.25
         highlight.zPosition = 1
         props.zPosition = 2
         node.addChild(underside)
@@ -561,7 +615,7 @@ private final class Bank {
 
     func deposit(_ amount: CGFloat, at x: CGFloat) {
         let cell = Int((x / Self.moundSpacing).rounded())
-        mounds[cell] = min(16, (mounds[cell] ?? 0) + amount / (Self.moundSpacing * 1.3))
+        mounds[cell] = min(21, (mounds[cell] ?? 0) + amount / (Self.moundSpacing * 1.18))
         needsRedraw = true
     }
 
@@ -584,7 +638,7 @@ private final class Bank {
             let interval = width / CGFloat(count)
             for index in 0..<count {
                 let x = span.lowerBound + (CGFloat(index) + 0.5) * interval
-                let height = snowHeight(at: x)
+                let height = crestHeight(at: x)
                 if height > 0.34 { releases.append((x, height, height * interval)) }
             }
         }
@@ -612,6 +666,16 @@ private final class Bank {
         return min(30, depth * waves + mound)
     }
 
+    func crestHeight(at x: CGFloat) -> CGFloat {
+        guard let span = spans.first(where: { $0.contains(x) && x >= (clearedThrough ?? $0.lowerBound) }) else { return 0 }
+        let start = max(span.lowerBound, clearedThrough ?? span.lowerBound)
+        return snowHeight(at: x) * min(1, (x - start) / 12, (span.upperBound - x) / 12)
+    }
+
+    func placementHeight(at x: CGFloat) -> CGFloat {
+        max(1, crestHeight(at: x) - 1)
+    }
+
     func redraw() {
         drawnDepth = depth
         needsRedraw = false
@@ -637,7 +701,7 @@ private final class Bank {
                     let y = snowHeight(at: x) * taper
                     let point = CGPoint(x: x, y: y)
                     front.addLine(to: point)
-                    shadow.addLine(to: CGPoint(x: x, y: y * 0.62))
+                    shadow.addLine(to: CGPoint(x: x, y: y * (0.30 + sin(x * 0.044 + seed) * 0.10)))
                     shadowEdge.append(CGPoint(x: x, y: -min(1.5, y * 0.26)))
                     if y > 0.18 {
                         if previousHighlight == nil { glint.move(to: point) }
@@ -658,19 +722,7 @@ private final class Bank {
         crest.path = front
         underside.path = shadow
         highlight.path = glint
-    }
-
-    func detectShake(shift: CGVector, time: TimeInterval) -> Bool {
-        let length = hypot(shift.dx, shift.dy)
-        guard length > 10 else { return false }
-        let next = CGVector(dx: shift.dx / length, dy: shift.dy / length)
-        if time - lastShift > 0.38 { reversals = 0 }
-        else if next.dx * direction.dx + next.dy * direction.dy < -0.55 { reversals += 1 }
-        direction = next
-        lastShift = time
-        guard reversals >= 2 else { return false }
-        reversals = 0
-        return true
+        for decoration in decorations { decoration.position.y = placementHeight(at: decoration.position.x) }
     }
 
     func addDecoration(_ node: SKNode) {

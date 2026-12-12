@@ -34,17 +34,77 @@ enum SnowArtwork {
         context.strokePath()
     }
 
-    static let powder = texture(side: 40) { context, size in
-        let center = CGPoint(x: size / 2, y: size / 2)
-        let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
-            NSColor.white.cgColor, color(0xeaf7ff, alpha: 0.82).cgColor,
-            color(0xeaf7ff, alpha: 0.32).cgColor, color(0xeaf7ff, alpha: 0).cgColor
-        ] as CFArray, locations: [0, 0.36, 0.69, 1])!
-        context.translateBy(x: center.x, y: center.y)
-        context.rotate(by: 0.29)
-        context.scaleBy(x: 0.88, y: 1)
-        context.drawRadialGradient(gradient, startCenter: CGPoint(x: -1.2, y: 2), startRadius: 1,
-                                   endCenter: .zero, endRadius: size * 0.47, options: [])
+    static let weatherTextures: [SKTexture] = [
+        snowCrystal(side: 9, seed: 1, softness: 0.55, tint: 0xf2f9ff),
+        snowCrystal(side: 13, seed: 6, softness: 0.58, tint: 0xf7fbff),
+        snowCrystal(side: 21, seed: 11, softness: 2.15, tint: 0xe3f2ff)
+    ]
+    static let looseSnow = snowCrystal(side: 40, seed: 17, softness: 1.15, tint: 0xf3fbff)
+
+    private static func snowCrystal(side: Int, seed: Int, softness: CGFloat, tint: UInt32) -> SKTexture {
+        texture(side: side) { context, size in
+            let center = CGPoint(x: size * 0.49, y: size * 0.53)
+            let path = CGMutablePath()
+            let points = (0..<17).map { offset -> CGPoint in
+                let angle = CGFloat(offset) * .pi * 2 / 17
+                let noise = CGFloat((offset * offset * 7 + offset * 41 + seed * 13) % 53) / 53
+                let radius = size * (0.15 + noise * 0.21)
+                return CGPoint(x: center.x + cos(angle) * radius * 0.87,
+                               y: center.y + sin(angle) * radius * 1.12)
+            }
+            path.move(to: points[0])
+            for (index, point) in points.enumerated() {
+                let next = points[(index + 1) % points.count]
+                let midpoint = CGPoint(x: (point.x + next.x) / 2, y: (point.y + next.y) / 2)
+                path.addQuadCurve(to: midpoint, control: point)
+            }
+            path.closeSubpath()
+            context.setShadow(offset: .zero, blur: softness, color: color(tint, alpha: 0.8).cgColor)
+            context.addPath(path)
+            context.setFillColor(color(tint, alpha: side == 21 ? 0.55 : 0.91).cgColor)
+            context.fillPath()
+            context.setShadow(offset: .zero, blur: 0)
+            context.addPath(path)
+            context.clip()
+            let glaze = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
+                NSColor.white.withAlphaComponent(0.86).cgColor, color(0x95bfd8, alpha: 0.56).cgColor
+            ] as CFArray, locations: [0, 1])!
+            context.drawLinearGradient(glaze, start: CGPoint(x: size * 0.3, y: size * 0.72),
+                                       end: CGPoint(x: size * 0.71, y: size * 0.23),
+                                       options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+    }
+
+    private static let snowmanTexture = assetTexture("Snowman")
+    private static let treeTexture = assetTexture("Tree")
+
+    private static func assetTexture(_ name: String) -> SKTexture? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "WinterArt"),
+              let image = NSImage(contentsOf: url) else { return nil }
+        let texture = SKTexture(image: image)
+        texture.filteringMode = .linear
+        return texture
+    }
+
+    private static func decorationSprite(_ texture: SKTexture, height: CGFloat, reducedMotion: Bool) -> SKNode {
+        let artwork = SKNode()
+        let size = texture.size()
+        let sprite = SKSpriteNode(texture: texture,
+                                  size: CGSize(width: size.width / size.height * height, height: height))
+        sprite.anchorPoint = CGPoint(x: 0.5, y: 0)
+        artwork.addChild(sprite)
+        artwork.alpha = 0
+        let fade = SKAction.fadeIn(withDuration: reducedMotion ? 0.16 : 0.38)
+        fade.timingMode = .easeOut
+        if reducedMotion {
+            artwork.run(fade)
+        } else {
+            artwork.setScale(0.91)
+            let rise = SKAction.scale(to: 1, duration: 0.38)
+            rise.timingMode = .easeOut
+            artwork.run(.group([fade, rise]))
+        }
+        return artwork
     }
 
     private static let snowball = texture(side: 96) { context, size in
@@ -69,6 +129,7 @@ enum SnowArtwork {
     }
 
     static func snowman(reducedMotion: Bool) -> SKNode {
+        if let texture = snowmanTexture { return decorationSprite(texture, height: 137, reducedMotion: reducedMotion) }
         let snowman = SKNode()
         snowman.addChild(oval(x: 0, y: 1, width: 54, height: 9, fill: color(0x55758b, alpha: 0.27)))
         let body = ball(diameter: 43, at: CGPoint(x: 0, y: 22))
@@ -132,6 +193,7 @@ enum SnowArtwork {
     }
 
     static func tree(reducedMotion: Bool) -> SKNode {
+        if let texture = treeTexture { return decorationSprite(texture, height: 166, reducedMotion: reducedMotion) }
         let tree = SKNode()
         tree.addChild(oval(x: 0, y: 1, width: 53, height: 7, fill: color(0x4c6f83, alpha: 0.28)))
         tree.addChild(polygon([(-13, 12), (13, 12), (8, 1), (-8, 1)], fill: color(0xb8744f)))

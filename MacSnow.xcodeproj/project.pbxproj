@@ -6,13 +6,13 @@
 	objects = {
 		AC2000000000000000000001 = { isa = PBXProject; attributes = { LastSwiftUpdateCheck = 2700; LastUpgradeCheck = 2700; }; buildConfigurationList = AC200000000000000000000B; compatibilityVersion = "Xcode 15.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = AC2000000000000000000002; productRefGroup = AC2000000000000000000004; projectDirPath = ""; projectRoot = ""; targets = (AC2000000000000000000005,); };
 		AC2000000000000000000002 = { isa = PBXGroup; children = (AC2000000000000000000003, AC2000000000000000000004,); sourceTree = "<group>"; };
-		AC2000000000000000000003 = { isa = PBXGroup; children = (AC2000000000000000000014, AC2000000000000000000015, AC2000000000000000000016, AC2000000000000000000017, AC2000000000000000000018,); path = MacSnow; sourceTree = "<group>"; };
+		AC2000000000000000000003 = { isa = PBXGroup; children = (AC2000000000000000000014, AC2000000000000000000015, AC2000000000000000000016, AC2000000000000000000017, AC2000000000000000000018, AC2000000000000000000019, AC200000000000000000001A,); path = MacSnow; sourceTree = "<group>"; };
 		AC2000000000000000000004 = { isa = PBXGroup; children = (AC2000000000000000000006,); name = Products; sourceTree = "<group>"; };
 		AC2000000000000000000005 = { isa = PBXNativeTarget; buildConfigurationList = AC200000000000000000000C; buildPhases = (AC2000000000000000000007, AC2000000000000000000008, AC2000000000000000000009,); buildRules = (); dependencies = (); name = MacSnow; productName = MacSnow; productReference = AC2000000000000000000006; productType = "com.apple.product-type.application"; };
 		AC2000000000000000000006 = { isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MacSnow.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		AC2000000000000000000007 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (AC2000000000000000000028, AC2000000000000000000029, AC200000000000000000002A, AC200000000000000000002B, AC200000000000000000002C,); runOnlyForDeploymentPostprocessing = 0; };
+		AC2000000000000000000007 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (AC2000000000000000000028, AC2000000000000000000029, AC200000000000000000002A, AC200000000000000000002B, AC200000000000000000002C, AC200000000000000000002D,); runOnlyForDeploymentPostprocessing = 0; };
 		AC2000000000000000000008 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		AC2000000000000000000009 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		AC2000000000000000000009 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (AC200000000000000000002E,); runOnlyForDeploymentPostprocessing = 0; };
 		AC200000000000000000000B = { isa = XCConfigurationList; buildConfigurations = (AC200000000000000000000D, AC200000000000000000000E,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		AC200000000000000000000C = { isa = XCConfigurationList; buildConfigurations = (AC200000000000000000000F, AC2000000000000000000010,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		AC200000000000000000000D = { isa = XCBuildConfiguration; buildSettings = { SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 14.0; SWIFT_VERSION = 5.0; CLANG_ENABLE_MODULES = YES; DEBUG_INFORMATION_FORMAT = dwarf; ENABLE_TESTABILITY = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; name = Debug; };
@@ -29,6 +29,10 @@
 		AC200000000000000000002A = { isa = PBXBuildFile; fileRef = AC2000000000000000000016; };
 		AC200000000000000000002B = { isa = PBXBuildFile; fileRef = AC2000000000000000000017; };
 		AC200000000000000000002C = { isa = PBXBuildFile; fileRef = AC2000000000000000000018; };
+        AC2000000000000000000019 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WinterWallpapers.swift; sourceTree = "<group>"; };
+        AC200000000000000000001A = { isa = PBXFileReference; lastKnownFileType = folder; path = WinterArt; sourceTree = "<group>"; };
+        AC200000000000000000002D = { isa = PBXBuildFile; fileRef = AC2000000000000000000019; };
+        AC200000000000000000002E = { isa = PBXBuildFile; fileRef = AC200000000000000000001A; };
 	};
 	rootObject = AC2000000000000000000001;
 }

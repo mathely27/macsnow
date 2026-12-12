@@ -1,8 +1,15 @@
 import AppKit
 import SwiftUI
 
+enum SnowControlPanel: String, CaseIterable {
+    case effects = "Effects"
+    case wallpapers = "Wallpapers"
+    case settings = "Settings"
+}
+
 struct SnowControls: View {
     @ObservedObject var settings: SnowSettings
+    @ObservedObject private var wallpapers = WinterWallpapers.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let ink = Color(red: 0.07, green: 0.14, blue: 0.23)
@@ -11,14 +18,19 @@ struct SnowControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             header
-            weatherCard
-            if settings.showOptions {
-                options
-                    .transition(panelTransition)
-            } else {
-                effects
-                    .transition(panelTransition)
+            navigation
+            Group {
+                switch settings.controlPanel {
+                case .effects:
+                    weatherCard
+                    effects
+                case .wallpapers:
+                    wallpaperPicker
+                case .settings:
+                    options
+                }
             }
+            .transition(panelTransition)
             footer
         }
         .padding(16)
@@ -131,6 +143,10 @@ struct SnowControls: View {
             Toggle("Snow on Dock", isOn: $settings.dockSnow)
             Toggle("Shake snow by moving windows", isOn: $settings.shakeWindows)
                 .disabled(!settings.windowSnow)
+            Text("Drag a window by its title bar and flick it back and forth.")
+                .font(.system(size: 10))
+                .foregroundStyle(.white.opacity(0.6))
+                .fixedSize(horizontal: false, vertical: true)
             Toggle("Reduce animation", isOn: $settings.quietMotion)
         }
         .font(.system(size: 12))
@@ -138,15 +154,89 @@ struct SnowControls: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var navigation: some View {
+        Picker("MacSnow panel", selection: $settings.controlPanel) {
+            ForEach(SnowControlPanel.allCases, id: \.self) { panel in
+                Text(panel.rawValue).tag(panel)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .animation(reduceMotion || settings.quietMotion ? nil : .easeInOut(duration: 0.19),
+                   value: settings.controlPanel)
+    }
+
+    private var wallpaperPicker: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 9) {
+                ForEach(WinterWallpaper.allCases) { wallpaper in
+                    wallpaperTile(wallpaper)
+                }
+            }
+            if wallpapers.canRestore {
+                Button {
+                    wallpapers.restore()
+                } label: {
+                    Label("Restore previous wallpaper", systemImage: "arrow.uturn.backward")
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11))
+                .foregroundStyle(ice)
+            }
+            if let message = wallpapers.message {
+                Text(message).font(.system(size: 11)).foregroundStyle(.orange)
+            } else {
+                Text("Applies to connected displays.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.63))
+            }
+        }
+        .onAppear { wallpapers.refresh() }
+    }
+
+    private func wallpaperTile(_ wallpaper: WinterWallpaper) -> some View {
+        let selected = wallpapers.selection == wallpaper
+        return Button {
+            wallpapers.apply(wallpaper)
+        } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                ZStack(alignment: .topTrailing) {
+                    if let image = wallpapers.preview(for: wallpaper) {
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 150, height: 94)
+                            .clipped()
+                            .accessibilityHidden(true)
+                    }
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, Color.blue)
+                            .font(.system(size: 17))
+                            .padding(6)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(width: 150, height: 94)
+                .background(.white.opacity(0.09))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(selected ? ice : .white.opacity(0.11), lineWidth: selected ? 2 : 1)
+                }
+                Text(wallpaper.title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(selected ? ice : .white)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(selected ? "Applied" : "")
+    }
+
     private var footer: some View {
         HStack {
-            Button {
-                withAnimation(reduceMotion || settings.quietMotion ? nil : .easeInOut(duration: 0.19)) {
-                    settings.showOptions.toggle()
-                }
-            } label: {
-                Label(settings.showOptions ? "Winter effects" : "Settings", systemImage: settings.showOptions ? "snowflake" : "slider.horizontal.3")
-            }
             Spacer()
             Button("Quit MacSnow") { NSApp.terminate(nil) }
         }

@@ -16,7 +16,10 @@ final class SnowDesktop {
     private var settings: SnowSettings?
     private var timer: Timer?
     private var lastWindowScan: TimeInterval = 0
-    private var lastPointer = CGPoint.zero
+    private var gesture = WindowShakeGesture()
+    private var knownWindows: [DesktopWindow] = []
+    private var dragBaseline: [DesktopWindow] = []
+    private var draggedWindow: CGWindowID?
     private var observers: [AnyCancellable] = []
 
     func start(settings: SnowSettings) {
@@ -66,7 +69,7 @@ final class SnowDesktop {
         for display in displays { display.scene.apply(settings) }
         if settings.enabled && timer == nil {
             scanWindows()
-            let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            let timer = Timer(timeInterval: 1.0 / 40, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.updateDesktop() }
             }
             timer.tolerance = 0.006
@@ -75,6 +78,8 @@ final class SnowDesktop {
         } else if !settings.enabled {
             timer?.invalidate()
             timer = nil
+            gesture = WindowShakeGesture()
+            draggedWindow = nil
             displays.forEach { $0.hideRemoveButton() }
         }
     }
@@ -83,12 +88,24 @@ final class SnowDesktop {
         let now = ProcessInfo.processInfo.systemUptime
         let pointer = NSEvent.mouseLocation
         let isDragging = NSEvent.pressedMouseButtons & 1 != 0
-        let moving = pointer != lastPointer
-        let sampleDrag = settings?.shakeWindows == true && settings?.windowSnow == true && isDragging && moving
-        if now - lastWindowScan >= (sampleDrag ? 0.055 : 0.18) {
-            scanWindows()
+        let tracksShake = settings?.shakeWindows == true && settings?.windowSnow == true
+        if tracksShake && isDragging && gesture.start == nil {
+            dragBaseline = knownWindows
+            draggedWindow = nil
         }
-        lastPointer = pointer
+        if tracksShake && (isDragging || gesture.start != nil) {
+            gesture.sample(pointer, at: now)
+        }
+
+        let fastScan = tracksShake && gesture.start != nil
+        if now - lastWindowScan >= (fastScan ? 0.045 : 0.18) { scanWindows() }
+        if tracksShake, let draggedWindow, let kick = gesture.takeShake(at: now) {
+            for display in displays { display.scene.shakeWindow(draggedWindow, kick: kick) }
+        }
+        if !tracksShake || !isDragging {
+            gesture = WindowShakeGesture()
+            draggedWindow = nil
+        }
         for display in displays {
             if isDragging && !display.removeButtonContains(pointer) { display.hideRemoveButton() }
             else { display.updateDecorationHover(at: pointer) }
@@ -119,6 +136,10 @@ final class SnowDesktop {
             $0.pid != pid && $0.layer == 0 && $0.width >= 70 && $0.height >= 55
                 && !["Dock", "Window Server", "Control Center", "Notification Center"].contains($0.owner)
         }
+        knownWindows = normalWindows
+        if let press = gesture.start, draggedWindow == nil {
+            draggedWindow = movedWindow(under: press, now: normalWindows)
+        }
         let dockWindows = windows.filter { $0.owner == "Dock" && $0.layer >= 15 && $0.layer <= 24 }
         let dockPreferences = UserDefaults(suiteName: "com.apple.dock")
 
@@ -132,7 +153,7 @@ final class SnowDesktop {
                     let left = max(frame.minX, window.frame.minX + 2)
                     let right = min(frame.maxX, window.frame.maxX - 2)
                     if right - left >= 95, window.height >= 100,
-                       top >= frame.minY + 12, top <= frame.maxY - 5 {
+                       top >= frame.minY + 12, top <= frame.maxY + 1 {
                         let visible = visibleSpans(left...right, at: top, behind: foreground)
                         if !visible.isEmpty {
                             let local = window.frame.offsetBy(dx: -frame.minX, dy: -frame.minY)
@@ -152,6 +173,18 @@ final class SnowDesktop {
             }
             display.scene.setLedges(ledges)
         }
+    }
+
+    private func movedWindow(under press: CGPoint, now: [DesktopWindow]) -> CGWindowID? {
+        for original in dragBaseline where original.frame.insetBy(dx: -3, dy: -3).contains(press) {
+            guard let current = now.first(where: { $0.id == original.id }) else { continue }
+            let moved = hypot(current.frame.minX - original.frame.minX, current.frame.minY - original.frame.minY)
+            let resized = abs(current.width - original.width) + abs(current.height - original.height)
+            if moved >= 8, resized <= 4 { return current.id }
+            // The first matching original window owns this part of the desktop.
+            return nil
+        }
+        return nil
     }
 
     private func visibleSpans(
@@ -196,6 +229,56 @@ final class SnowDesktop {
         let width = min(bounds.width - 24, tile * CGFloat(apps + others + recent + 1) + 38)
         return CGRect(x: bounds.midX - width / 2, y: bounds.minY + 3,
                       width: width, height: max(15, bottomInset - 6))
+    }
+}
+
+struct WindowShakeGesture {
+    private(set) var start: CGPoint?
+    private var axis = CGVector.zero
+    private var extreme: CGFloat = 0
+    private var direction: CGFloat = 1
+    private var lastTurn: TimeInterval = 0
+    private var turns = 0
+    private var pending: (time: TimeInterval, kick: CGFloat)?
+    private var lastShake = -TimeInterval.infinity
+
+    mutating func sample(_ point: CGPoint, at time: TimeInterval) {
+        guard let start else {
+            self.start = point
+            return
+        }
+        let dx = point.x - start.x
+        let dy = point.y - start.y
+        if axis == .zero {
+            let distance = hypot(dx, dy)
+            guard distance >= 11 else { return }
+            axis = CGVector(dx: dx / distance, dy: dy / distance)
+            extreme = distance
+            return
+        }
+        let position = dx * axis.dx + dy * axis.dy
+        let progress = (position - extreme) * direction
+        if progress > 0 {
+            extreme = position
+            return
+        }
+        guard progress < -11 else { return }
+        direction = -direction
+        extreme = position
+        turns = time - lastTurn <= 0.38 ? turns + 1 : 1
+        lastTurn = time
+        if turns >= 2, time - lastShake >= 0.35 {
+            pending = (time, -direction * axis.dx * 44)
+            turns = 0
+        }
+    }
+
+    mutating func takeShake(at time: TimeInterval) -> CGFloat? {
+        guard let pending else { return nil }
+        self.pending = nil
+        guard time - pending.time < 0.28 else { return nil }
+        lastShake = time
+        return pending.kick
     }
 }
 
