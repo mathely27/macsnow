@@ -75,7 +75,14 @@ final class SnowDesktop {
         }
 
         let mouse = NSEvent.mouseLocation
-        let display = displays.first { $0.screen.frame.contains(mouse) } ?? displays.first
+        let display: SnowDisplay?
+        if action == .snowman || action == .tree {
+            // Decorations deliberately land on a different random desktop/window
+            // ledge over time instead of always using the Dock or mouse display.
+            display = displays.randomElement()
+        } else {
+            display = displays.first { $0.screen.frame.contains(mouse) } ?? displays.first
+        }
         display?.scene.perform(action)
     }
 

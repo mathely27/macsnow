@@ -254,8 +254,10 @@ final class SnowScene: SKScene {
         }
         let windows = available.filter { !$0.isDock }
         let dock = available.first(where: \.isDock)
-        let window = windows.isEmpty ? nil : windows[(count / (dock == nil ? 1 : 2)) % windows.count]
-        let preferred = count.isMultiple(of: 2) ? (dock ?? window) : (window ?? dock)
+        let window = windows.randomElement()
+        // Randomly choose a window ledge or the Dock whenever both are available.
+        // This keeps repeated snowman/tree actions visually varied.
+        let preferred = Bool.random() ? (window ?? dock) : (dock ?? window)
         if let ledge = preferred, let bank = ledges[ledge.id],
            let span = ledge.spans.max(by: { $0.upperBound - $0.lowerBound < $1.upperBound - $1.lowerBound }) {
             let halfWidth = decoration.hitBounds.width / 2

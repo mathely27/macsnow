@@ -22,6 +22,7 @@ final class SnowAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         SnowDesktop.shared.stop()
+        WinterMusic.shared.stop()
     }
 
     func start(using settings: SnowSettings) {
@@ -58,6 +59,12 @@ final class SnowSettings: ObservableObject {
     @Published var wind: Double { didSet { save(wind, for: "wind") } }
     @Published var holidayLights: Bool { didSet { save(holidayLights, for: "holidayLights") } }
     @Published var automaticGifts: Bool { didSet { save(automaticGifts, for: "automaticGifts") } }
+    @Published var ambientMusic: Bool {
+        didSet {
+            save(ambientMusic, for: "ambientMusic")
+            WinterMusic.shared.setEnabled(ambientMusic)
+        }
+    }
     @Published var windowSnow: Bool { didSet { save(windowSnow, for: "windowSnow") } }
     @Published var dockSnow: Bool { didSet { save(dockSnow, for: "dockSnow") } }
     @Published var shakeWindows: Bool { didSet { save(shakeWindows, for: "shakeWindows") } }
@@ -67,7 +74,7 @@ final class SnowSettings: ObservableObject {
         let defaults = UserDefaults.standard
         defaults.register(defaults: [
             "enabled": true, "wind": 0.22,
-            "holidayLights": true, "automaticGifts": true, "windowSnow": true, "dockSnow": true, "shakeWindows": true,
+            "holidayLights": true, "automaticGifts": true, "ambientMusic": true, "windowSnow": true, "dockSnow": true, "shakeWindows": true,
             "quietMotion": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         ])
         enabled = defaults.bool(forKey: "enabled")
@@ -83,10 +90,12 @@ final class SnowSettings: ObservableObject {
         wind = min(1, max(0, defaults.double(forKey: "wind")))
         holidayLights = defaults.bool(forKey: "holidayLights")
         automaticGifts = defaults.bool(forKey: "automaticGifts")
+        ambientMusic = defaults.bool(forKey: "ambientMusic")
         windowSnow = defaults.bool(forKey: "windowSnow")
         dockSnow = defaults.bool(forKey: "dockSnow")
         shakeWindows = defaults.bool(forKey: "shakeWindows")
         quietMotion = defaults.bool(forKey: "quietMotion")
+        WinterMusic.shared.setEnabled(ambientMusic)
     }
 
     private func save(_ value: Any, for key: String) {

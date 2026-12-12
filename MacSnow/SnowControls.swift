@@ -169,6 +169,7 @@ struct SnowControls: View {
             Text("Overlay settings").font(.system(size: 13, weight: .semibold))
             Toggle("Holiday string lights", isOn: $settings.holidayLights)
             Toggle("Automatic Dock gifts", isOn: $settings.automaticGifts)
+            Toggle("Winter instrumental", isOn: $settings.ambientMusic)
             Toggle("Snow on windows", isOn: $settings.windowSnow)
             Toggle("Snow on Dock", isOn: $settings.dockSnow)
             Toggle("Shake snow by moving windows", isOn: $settings.shakeWindows)
