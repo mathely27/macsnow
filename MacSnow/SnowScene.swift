@@ -14,6 +14,8 @@ final class SnowScene: SKScene {
     ), initialDepth: 3.8)
     private var fallingSnow: [FallingSnow] = []
     private var weatherFlakes: [[WeatherFlake]] = [[], [], []]
+    private var targetCounts = [0, 0, 0]
+    private var targetWind: CGFloat = 0.22
     private var dockTarget: CGRect?
     private var automaticGifts = false
     private var nextGiftShower: TimeInterval = 30
@@ -57,7 +59,7 @@ final class SnowScene: SKScene {
 
     func apply(_ settings: SnowSettings) {
         density = CGFloat(settings.intensity) * 1.8
-        wind = CGFloat(settings.wind) * settings.direction.sign
+        targetWind = CGFloat(settings.wind) * settings.direction.sign
         let shouldDropGifts = settings.automaticGifts && settings.enabled
         if automaticGifts != shouldDropGifts {
             automaticGifts = shouldDropGifts
@@ -70,7 +72,6 @@ final class SnowScene: SKScene {
             reducedMotion = quiet
             buildLights()
         }
-        weather.alpha = density > 0 ? 1 : 0
         let changed = enabled != settings.enabled
         enabled = settings.enabled
         view?.preferredFramesPerSecond = reducedMotion ? 30 : 60
@@ -95,50 +96,73 @@ final class SnowScene: SKScene {
         guard size.width > 0, size.height > 0 else { return }
         let area = min(1.65, max(0.40, size.width * size.height / 1_450_000))
         let baseCounts: [CGFloat] = [230, 148, 38]
-        let speeds: [CGFloat] = [52, 94, 145]
-        let diameters: [CGFloat] = [4.1, 6.6, 10.7]
-        let opacities: [CGFloat] = [0.48, 0.77, 0.57]
+        for layer in weatherFlakes.indices {
+            targetCounts[layer] = Int(baseCounts[layer] * area * density * (reducedMotion ? 0.42 : 1))
+        }
+    }
 
-        for (layer, texture) in SnowArtwork.weatherTextures.enumerated() {
-            let count = Int(baseCounts[layer] * area * density * (reducedMotion ? 0.42 : 1))
-            while weatherFlakes[layer].count > count {
-                weatherFlakes[layer].removeLast().sprite.removeFromParent()
-            }
-            while weatherFlakes[layer].count < count {
-                let diameter = diameters[layer] * .random(in: 0.57...1.25)
-                let sprite = SKSpriteNode(texture: texture, size: CGSize(width: diameter, height: diameter))
-                sprite.position = CGPoint(x: .random(in: 0...size.width), y: .random(in: 0...size.height))
-                sprite.alpha = opacities[layer] * .random(in: 0.60...1)
-                weather.addChild(sprite)
-                weatherFlakes[layer].append(WeatherFlake(
-                    sprite: sprite, position: sprite.position, descent: speeds[layer] * .random(in: 0.73...1.28),
-                    drag: .random(in: 0.72...1.22), phase: .random(in: 0...(.pi * 2))
-                ))
-            }
+    private func addFlakes(to layer: Int, count: Int) {
+        let speed: CGFloat = [52, 94, 145][layer]
+        let diameter: CGFloat = [4.1, 6.6, 10.7][layer]
+        let opacity: CGFloat = [0.48, 0.77, 0.57][layer]
+        let texture = SnowArtwork.weatherTextures[layer]
+        for _ in 0..<count {
+            let scale = CGFloat.random(in: 0.60...1.26)
+            let width = diameter * scale
+            let shape = layer == 2 && Bool.random() ? SnowArtwork.flake : texture
+            let sprite = SKSpriteNode(texture: shape, size: CGSize(
+                width: width, height: width * .random(in: 0.68...1.05)
+            ))
+            sprite.position = CGPoint(x: .random(in: 0...size.width), y: .random(in: 0...size.height))
+            sprite.zRotation = .random(in: 0...(.pi * 2))
+            sprite.alpha = 0
+            weather.addChild(sprite)
+            weatherFlakes[layer].append(WeatherFlake(
+                sprite: sprite, position: sprite.position,
+                descent: speed * (0.52 + 0.48 * scale) * .random(in: 0.80...1.20),
+                drag: .random(in: 0.76...1.18), phase: .random(in: 0...(.pi * 2)),
+                flutterRate: .random(in: 0.7...2.1), opacity: opacity * .random(in: 0.57...1)
+            ))
         }
     }
 
     private func advanceWeather(by delta: CGFloat) {
-        let speed = abs(wind)
-        let verticalRate = (0.41 + 1.36 * speed) * (reducedMotion ? 0.63 : 1)
-        let crosswind = (wind == 0 ? 0 : (wind < 0 ? -1.0 : 1.0) * (8 + speed * 150))
-            * (reducedMotion ? 0.52 : 1)
-        let gustTime = sceneTime * 1.4
+        guard delta > 0 else { return }
+        // Ease through calm air when the wind reverses, independently of frame rate.
+        wind += (targetWind - wind) * (1 - exp(-delta * 4.5))
+        let motion: CGFloat = reducedMotion ? 0.52 : 1
+        let verticalRate = (0.62 + 0.68 * abs(wind)) * (reducedMotion ? 0.63 : 1)
+        let gust = 1 + 0.13 * sin(sceneTime * 0.83) + 0.07 * sin(sceneTime * 1.71)
+        let crosswind = wind * 158 * gust * motion
         let margin: CGFloat = 14
         let right = size.width + margin
         let width = right + margin
         let height = size.height + margin * 2
-        let swayAmplitude = min(4, abs(crosswind) * 0.2)
-        let verticalStep = verticalRate * delta
-        // Weather sprites have no actions. Keep their simulation state in Swift
-        // so each frame only needs one position write per sprite.
+        let fadeStep = delta / (reducedMotion ? 0.18 : 0.56)
         for layer in weatherFlakes.indices {
+            let target = targetCounts[layer]
+            let missing = target - weatherFlakes[layer].count
+            if missing > 0 {
+                // Spread large slider jumps across frames. Reuse any flakes still fading out.
+                let budget = Int(ceil(CGFloat(target) * min(delta, 1.0 / 30) / 0.42))
+                addFlakes(to: layer, count: min(missing, budget))
+            }
+            let drift = (6 + 4 * CGFloat(layer)) * motion
+            let breeze = sin(sceneTime * 0.56 + CGFloat(layer) * 0.4) * drift * 0.55
             weatherFlakes[layer].withUnsafeMutableBufferPointer { flakes in
                 for index in flakes.indices {
+                    let goal: CGFloat = index < target ? 1 : 0
+                    if flakes[index].visibility != goal {
+                        let old = flakes[index].visibility
+                        let t = goal > old ? min(1, old + fadeStep) : max(0, old - fadeStep)
+                        flakes[index].visibility = t
+                        flakes[index].sprite.alpha = flakes[index].opacity * t * t * (3 - 2 * t)
+                    }
                     var position = flakes[index].position
-                    let sway = sin(gustTime + flakes[index].phase) * swayAmplitude
+                    let phase = sceneTime * flakes[index].flutterRate + flakes[index].phase
+                    let sway = sin(phase) * drift + breeze
                     position.x += (crosswind * flakes[index].drag + sway) * delta
-                    position.y -= flakes[index].descent * verticalStep
+                    position.y -= flakes[index].descent * verticalRate * (1 + 0.09 * cos(phase)) * delta
                     if position.y < -margin {
                         position.y += height
                         position.x = .random(in: -margin...right)
@@ -150,6 +174,9 @@ final class SnowScene: SKScene {
                     flakes[index].position = position
                     flakes[index].sprite.position = position
                 }
+            }
+            while weatherFlakes[layer].count > target, weatherFlakes[layer].last?.visibility == 0 {
+                weatherFlakes[layer].removeLast().sprite.removeFromParent()
             }
         }
     }
@@ -164,16 +191,15 @@ final class SnowScene: SKScene {
     override func update(_ currentTime: TimeInterval) {
         let delta = min(max(currentTime - (previousTime ?? currentTime), 0), 0.1)
         previousTime = currentTime
-        guard enabled else { return }
+        // Keep snow moving until the visibility fade has finished and the view pauses.
         sceneTime += delta
-
         advanceWeather(by: delta)
+        advanceFallingSnow(by: delta)
+        guard enabled else { return }
         if automaticGifts && sceneTime >= nextGiftShower {
             nextGiftShower = sceneTime + 30
             showerGifts()
         }
-
-        advanceFallingSnow(by: delta)
 
         guard sceneTime - lastRedraw >= 0.08 else { return }
         let elapsed = min(sceneTime - lastRedraw, 0.12)
@@ -455,6 +481,7 @@ final class SnowScene: SKScene {
                 node: node, source: id, sourceY: origin.y, amount: release.amount,
                 velocity: CGVector(dx: kick * CGFloat.random(in: 0.4...1.5) + CGFloat.random(in: -58...58),
                                    dy: CGFloat.random(in: -235 ... -32)),
+                terminalSpeed: 200 + diameter * 22,
                 spin: CGFloat.random(in: -3.5...3.5)
             ))
         }
@@ -463,7 +490,7 @@ final class SnowScene: SKScene {
     private func advanceFallingSnow(by delta: CGFloat) {
         guard !fallingSnow.isEmpty, delta > 0 else { return }
         let collisionSurfaces = collisionSurfaces()
-        let drag = max(0, 1 - delta * 1.1)
+        let drag = exp(-delta * 1.1)
         let right = size.width - 2
         let floorY = floor.node.position.y
         var survivors = 0
@@ -471,10 +498,13 @@ final class SnowScene: SKScene {
             var parcel = fallingSnow[index]
             let previous = parcel.node.position
             parcel.velocity.dx = parcel.velocity.dx * drag + wind * delta * 17
-            parcel.velocity.dy = max(-570, parcel.velocity.dy - 680 * delta)
+            // Powder catches the air sooner than heavy clumps.
+            let previousDY = parcel.velocity.dy
+            let ratio = previousDY / parcel.terminalSpeed
+            parcel.velocity.dy -= 760 * (1 - ratio * ratio) * delta
             let next = CGPoint(
                 x: min(right, max(2, previous.x + parcel.velocity.dx * delta)),
-                y: previous.y + parcel.velocity.dy * delta
+                y: previous.y + (previousDY + parcel.velocity.dy) * 0.5 * delta
             )
             let hit = SnowLandingSurface.hit(from: previous, to: next, below: parcel.sourceY,
                                              excluding: parcel.source, surfaces: collisionSurfaces)
@@ -483,7 +513,15 @@ final class SnowScene: SKScene {
                 if parcel.amount > 57, let hit, effects.children.count < 80, !reducedMotion {
                     snowDust(at: hit.point, width: 5, scale: 0.09, kick: parcel.velocity.dx * 0.2)
                 }
-                parcel.node.removeFromParent()
+                if let hit, !reducedMotion {
+                    parcel.node.position = hit.point
+                    parcel.node.run(.sequence([
+                        .group([.scaleY(to: 0.22, duration: 0.11), .fadeOut(withDuration: 0.11)]),
+                        .removeFromParent()
+                    ]))
+                } else {
+                    parcel.node.removeFromParent()
+                }
             } else {
                 parcel.node.position = next
                 parcel.node.zRotation += parcel.spin * delta
@@ -762,6 +800,9 @@ private struct WeatherFlake {
     let descent: CGFloat
     let drag: CGFloat
     let phase: CGFloat
+    let flutterRate: CGFloat
+    let opacity: CGFloat
+    var visibility: CGFloat = 0
 }
 
 private struct FallingSnow {
@@ -770,6 +811,7 @@ private struct FallingSnow {
     let sourceY: CGFloat
     let amount: CGFloat
     var velocity: CGVector
+    let terminalSpeed: CGFloat
     let spin: CGFloat
 }
 
