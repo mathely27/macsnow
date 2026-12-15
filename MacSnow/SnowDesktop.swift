@@ -58,8 +58,9 @@ final class SnowDesktop {
             NSWorkspace.shared.notificationCenter.publisher(for: name)
                 .sink { [weak self] _ in
                     Task { @MainActor in
+                        guard let self, self.settings != nil else { return }
                         WinterWallpapers.shared.restoreLegacyWallpapers()
-                        self?.scanWindows()
+                        self.scanWindows()
                     }
                 }
                 .store(in: &observers)
@@ -148,10 +149,11 @@ final class SnowDesktop {
     }
 
     private func rebuildDisplays() {
+        guard let settings else { return }
         cancelWindowScan()
         displays.forEach { $0.close() }
         displays = NSScreen.screens.map(SnowDisplay.init)
-        if let settings { displays.forEach { $0.apply(settings) } }
+        displays.forEach { $0.apply(settings) }
         updateWallpapers()
     }
 
@@ -161,8 +163,13 @@ final class SnowDesktop {
     }
 
     func stop() {
+        guard settings != nil else { return }
+        // Invalidate queued settings changes before closing any windows.
+        settings = nil
+        observers.removeAll()
         cancelWindowScan()
         timer?.invalidate()
+        timer = nil
         displays.forEach { $0.close() }
         displays.removeAll()
         WinterWallpapers.shared.restoreLegacyWallpapers()
@@ -504,8 +511,8 @@ private final class SnowDisplay: NSObject {
         super.init()
         scene.scaleMode = .resizeFill
         panel.contentView = view
+        panel.isRestorable = false
         view.presentScene(scene)
-        panel.orderFrontRegardless()
     }
 
     func setWallpaper(_ theme: WinterWallpaper?) {
@@ -544,7 +551,11 @@ private final class SnowDisplay: NSObject {
 
     func apply(_ settings: SnowSettings) {
         scene.apply(settings)
-        guard snowLayer != settings.layer else { return }
+        // A rebuilt display must stay offscreen when snow is switched off.
+        guard snowLayer != settings.layer else {
+            if settings.enabled && !panel.isVisible { panel.orderFrontRegardless() }
+            return
+        }
         snowLayer = settings.layer
         hideRemoveButton()
         hideSnowballControl()
@@ -559,7 +570,7 @@ private final class SnowDisplay: NSObject {
         let controlLevel = NSWindow.Level(rawValue: panel.level.rawValue + 1)
         removePanel.level = controlLevel
         snowballPanel.level = controlLevel
-        panel.orderFrontRegardless()
+        if settings.enabled { panel.orderFrontRegardless() }
     }
 
     func updateSnowballControl(at pointer: CGPoint, blocked: Bool, buttonPressed: Bool) -> Bool {
@@ -662,6 +673,13 @@ private final class SnowDisplay: NSObject {
     }
 
     func close() {
+        // Hide the last rendered frame before tearing down SpriteKit and the wallpaper.
+        panel.orderOut(nil)
+        if let view = panel.contentView as? SKView {
+            view.isPaused = true
+            view.presentScene(nil)
+        }
+        panel.contentView = nil
         setWallpaper(nil)
         finishSnowballDrag()
         hideSnowballControl()
