@@ -111,7 +111,7 @@ final class SnowScene: SKScene {
                 sprite.alpha = opacities[layer] * .random(in: 0.60...1)
                 weather.addChild(sprite)
                 weatherFlakes[layer].append(WeatherFlake(
-                    sprite: sprite, descent: speeds[layer] * .random(in: 0.73...1.28),
+                    sprite: sprite, position: sprite.position, descent: speeds[layer] * .random(in: 0.73...1.28),
                     drag: .random(in: 0.72...1.22), phase: .random(in: 0...(.pi * 2))
                 ))
             }
@@ -125,22 +125,31 @@ final class SnowScene: SKScene {
             * (reducedMotion ? 0.52 : 1)
         let gustTime = sceneTime * 1.4
         let margin: CGFloat = 14
-        let width = size.width + margin * 2
-        for layer in weatherFlakes {
-            for flake in layer {
-                var position = flake.sprite.position
-                let sway = sin(gustTime + flake.phase) * min(4, abs(crosswind) * 0.2)
-                position.x += (crosswind * flake.drag + sway) * delta
-                position.y -= flake.descent * verticalRate * delta
-                if position.y < -margin {
-                    position.y += size.height + margin * 2
-                    position.x = .random(in: -margin...(size.width + margin))
-                } else if position.x < -margin {
-                    position.x += width
-                } else if position.x > size.width + margin {
-                    position.x -= width
+        let right = size.width + margin
+        let width = right + margin
+        let height = size.height + margin * 2
+        let swayAmplitude = min(4, abs(crosswind) * 0.2)
+        let verticalStep = verticalRate * delta
+        // Weather sprites have no actions. Keep their simulation state in Swift
+        // so each frame only needs one position write per sprite.
+        for layer in weatherFlakes.indices {
+            weatherFlakes[layer].withUnsafeMutableBufferPointer { flakes in
+                for index in flakes.indices {
+                    var position = flakes[index].position
+                    let sway = sin(gustTime + flakes[index].phase) * swayAmplitude
+                    position.x += (crosswind * flakes[index].drag + sway) * delta
+                    position.y -= flakes[index].descent * verticalStep
+                    if position.y < -margin {
+                        position.y += height
+                        position.x = .random(in: -margin...right)
+                    } else if position.x < -margin {
+                        position.x += width
+                    } else if position.x > right {
+                        position.x -= width
+                    }
+                    flakes[index].position = position
+                    flakes[index].sprite.position = position
                 }
-                flake.sprite.position = position
             }
         }
     }
@@ -182,17 +191,19 @@ final class SnowScene: SKScene {
     }
 
     func setLedges(_ snapshots: [SnowLedge]) {
+        if activeLedges == snapshots {
+            // Hidden banks still need to expire while the desktop is stationary.
+            if ledges.count > snapshots.count { removeExpiredBanks() }
+            return
+        }
         let visibleIDs = Set(snapshots.map(\.id))
         for (id, bank) in ledges where !visibleIDs.contains(id) {
-            bank.node.isHidden = true
+            if !bank.node.isHidden {
+                bank.node.isHidden = true
+                bank.hiddenSince = sceneTime
+            }
         }
-        let expired = ledges.filter { entry in
-            !visibleIDs.contains(entry.key) && sceneTime - entry.value.lastSeen > 90
-        }
-        for (id, bank) in expired {
-            bank.node.removeFromParent()
-            ledges.removeValue(forKey: id)
-        }
+        removeExpiredBanks()
 
         activeLedges = snapshots
         for snapshot in snapshots {
@@ -212,8 +223,16 @@ final class SnowScene: SKScene {
                 bank.redraw()
                 bank.updateVisibility()
             }
-            bank.lastSeen = sceneTime
+            bank.hiddenSince = nil
             bank.node.isHidden = false
+        }
+    }
+
+    private func removeExpiredBanks() {
+        for (id, bank) in ledges {
+            guard let since = bank.hiddenSince, sceneTime - since > 90 else { continue }
+            bank.node.removeFromParent()
+            ledges.removeValue(forKey: id)
         }
     }
 
@@ -447,20 +466,22 @@ final class SnowScene: SKScene {
     private func advanceFallingSnow(by delta: CGFloat) {
         guard !fallingSnow.isEmpty, delta > 0 else { return }
         let collisionSurfaces = collisionSurfaces()
-        var survivors: [FallingSnow] = []
-        survivors.reserveCapacity(fallingSnow.count)
-        for var parcel in fallingSnow {
+        let drag = max(0, 1 - delta * 1.1)
+        let right = size.width - 2
+        let floorY = floor.node.position.y
+        var survivors = 0
+        for index in fallingSnow.indices {
+            var parcel = fallingSnow[index]
             let previous = parcel.node.position
-            let drag = max(0, 1 - delta * 1.1)
             parcel.velocity.dx = parcel.velocity.dx * drag + wind * delta * 17
             parcel.velocity.dy = max(-570, parcel.velocity.dy - 680 * delta)
             let next = CGPoint(
-                x: min(size.width - 2, max(2, previous.x + parcel.velocity.dx * delta)),
+                x: min(right, max(2, previous.x + parcel.velocity.dx * delta)),
                 y: previous.y + parcel.velocity.dy * delta
             )
             let hit = SnowLandingSurface.hit(from: previous, to: next, below: parcel.sourceY,
                                              excluding: parcel.source, surfaces: collisionSurfaces)
-            if hit != nil || next.y <= floor.node.position.y {
+            if hit != nil || next.y <= floorY {
                 deposit(parcel.amount, hit: hit, x: next.x)
                 if parcel.amount > 57, let hit, effects.children.count < 80, !reducedMotion {
                     snowDust(at: hit.point, width: 5, scale: 0.09, kick: parcel.velocity.dx * 0.2)
@@ -469,10 +490,11 @@ final class SnowScene: SKScene {
             } else {
                 parcel.node.position = next
                 parcel.node.zRotation += parcel.spin * delta
-                survivors.append(parcel)
+                fallingSnow[survivors] = parcel
+                survivors += 1
             }
         }
-        fallingSnow = survivors
+        fallingSnow.removeLast(fallingSnow.count - survivors)
     }
 
     private func deposit(_ amount: CGFloat, hit: SnowLandingSurface.Hit?, x: CGFloat) {
@@ -724,6 +746,7 @@ struct SnowballTarget {
 
 private struct WeatherFlake {
     let sprite: SKSpriteNode
+    var position: CGPoint
     let descent: CGFloat
     let drag: CGFloat
     let phase: CGFloat
@@ -799,7 +822,7 @@ private final class Bank {
         props.children.reversed().compactMap { $0 as? WinterDecoration }
     }
     var snowballs: [SnowballPile] { props.children.compactMap { $0 as? SnowballPile } }
-    var lastSeen: TimeInterval = 0
+    var hiddenSince: TimeInterval?
     var clearedThrough: CGFloat?
 
     init(ledge: SnowLedge, initialDepth: CGFloat = 4.6) {

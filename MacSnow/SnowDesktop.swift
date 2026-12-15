@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SpriteKit
 
-struct SnowLedge {
+struct SnowLedge: Equatable {
     let id: CGWindowID
     let frame: CGRect
     let spans: [ClosedRange<CGFloat>]
@@ -17,6 +17,8 @@ final class SnowDesktop {
     private var timer: Timer?
     private var wallpaper: WinterWallpaper?
     private var lastWindowScan: TimeInterval = 0
+    private var windowScan: Task<Void, Never>?
+    private let dockPreferences = UserDefaults(suiteName: "com.apple.dock")
     private var gesture = WindowShakeGesture()
     private var knownWindows: [DesktopWindow] = []
     private var dragBaseline: [DesktopWindow] = []
@@ -38,7 +40,6 @@ final class SnowDesktop {
             }
             .store(in: &observers)
         rebuildDisplays()
-        scanWindows()
 
         settings.objectWillChange
             .sink { [weak self] in
@@ -101,6 +102,7 @@ final class SnowDesktop {
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
         } else if !settings.enabled {
+            cancelWindowScan()
             timer?.invalidate()
             timer = nil
             gesture = WindowShakeGesture()
@@ -146,6 +148,7 @@ final class SnowDesktop {
     }
 
     private func rebuildDisplays() {
+        cancelWindowScan()
         displays.forEach { $0.close() }
         displays = NSScreen.screens.map(SnowDisplay.init)
         if let settings { displays.forEach { $0.apply(settings) } }
@@ -158,10 +161,16 @@ final class SnowDesktop {
     }
 
     func stop() {
+        cancelWindowScan()
         timer?.invalidate()
         displays.forEach { $0.close() }
         displays.removeAll()
         WinterWallpapers.shared.restoreLegacyWallpapers()
+    }
+
+    private func cancelWindowScan() {
+        windowScan?.cancel()
+        windowScan = nil
     }
 
     private func scanWindows() {
@@ -175,20 +184,26 @@ final class SnowDesktop {
             return
         }
 
-        guard let entries = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]],
-              let primary = NSScreen.screens.first else { return }
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let windows = entries.compactMap { DesktopWindow(entry: $0, desktopTop: primary.frame.maxY) }
-        let normalWindows = windows.filter {
-            $0.pid != pid && $0.layer == 0 && $0.width >= 70 && $0.height >= 55
-                && !["Dock", "Window Server", "Control Center", "Notification Center"].contains($0.owner)
+        // Keep at most one query in flight, even if WindowServer is busy.
+        guard windowScan == nil, let desktopTop = NSScreen.screens.first?.frame.maxY else { return }
+        windowScan = Task { [weak self] in
+            let snapshot = await Task.detached(priority: .userInitiated) {
+                WindowSnapshot(desktopTop: desktopTop)
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.windowScan = nil
+            if let snapshot { self.apply(snapshot) }
         }
+    }
+
+    private func apply(_ snapshot: WindowSnapshot) {
+        guard let settings, settings.enabled else { return }
+        let normalWindows = snapshot.windows
         knownWindows = normalWindows
         if let press = gesture.start, draggedWindow == nil {
             draggedWindow = movedWindow(under: press, now: normalWindows)
         }
-        let dockWindows = windows.filter { $0.owner == "Dock" && $0.layer >= 15 && $0.layer <= 24 }
-        let dockPreferences = UserDefaults(suiteName: "com.apple.dock")
+        let dockWindows = snapshot.docks
         let detectedDocks = displays.map {
             dockFrame(on: $0.screen, candidates: dockWindows, preferences: dockPreferences)
         }
@@ -335,7 +350,27 @@ struct WindowShakeGesture {
     }
 }
 
-private struct DesktopWindow {
+private struct WindowSnapshot: Sendable {
+    var windows: [DesktopWindow] = []
+    var docks: [DesktopWindow] = []
+
+    init?(desktopTop: CGFloat) {
+        guard let entries = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
+                as? [[String: Any]] else { return nil }
+        let pid = ProcessInfo.processInfo.processIdentifier
+        for entry in entries {
+            guard let window = DesktopWindow(entry: entry, desktopTop: desktopTop) else { continue }
+            if window.owner == "Dock" {
+                if (15...24).contains(window.layer) { docks.append(window) }
+            } else if window.pid != pid, window.layer == 0, window.width >= 70, window.height >= 55,
+                      !["Window Server", "Control Center", "Notification Center"].contains(window.owner) {
+                windows.append(window)
+            }
+        }
+    }
+}
+
+private struct DesktopWindow: Sendable {
     let id: CGWindowID
     let pid: pid_t
     let owner: String
