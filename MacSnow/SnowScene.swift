@@ -15,6 +15,8 @@ final class SnowScene: SKScene {
     private var fallingSnow: [FallingSnow] = []
     private var weatherFlakes: [[WeatherFlake]] = [[], [], []]
     private var targetCounts = [0, 0, 0]
+    private var cursorStrength: CGFloat = 0
+    private var lastCursor: (point: CGPoint, time: TimeInterval)?
     private var targetWind: CGFloat = 0.22
     private var dockTarget: CGRect?
     private var automaticGifts = false
@@ -72,6 +74,9 @@ final class SnowScene: SKScene {
             reducedMotion = quiet
             buildLights()
         }
+        cursorStrength = settings.cursorWind && settings.enabled
+            ? CGFloat(settings.cursorStrength) * (quiet ? 0.20 : 1) : 0
+        if cursorStrength == 0 || density == 0 { lastCursor = nil }
         let changed = enabled != settings.enabled
         enabled = settings.enabled
         view?.preferredFramesPerSecond = reducedMotion ? 30 : 60
@@ -126,6 +131,54 @@ final class SnowScene: SKScene {
         }
     }
 
+    func sampleCursor(_ point: CGPoint?, at time: TimeInterval) {
+        guard let point, cursorStrength > 0, density > 0 else {
+            lastCursor = nil
+            return
+        }
+        defer { lastCursor = (point, time) }
+        guard let previous = lastCursor else { return }
+        let elapsed = time - previous.time
+        let dx = point.x - previous.point.x
+        let dy = point.y - previous.point.y
+        let distance = hypot(dx, dy)
+        // Ignore stale samples and pointer warps after a Space or display change.
+        guard elapsed > 0, elapsed < 0.15, distance > 0.5, distance < 500 else { return }
+
+        let speed = min(1, distance / (elapsed * 1600))
+        let radius = 76 + 100 * speed
+        let ux = dx / distance
+        let uy = dy / distance
+        let push = cursorStrength * distance * (1.1 + 2.3 * speed)
+        let limit = 520 * cursorStrength
+        for layer in weatherFlakes.indices {
+            weatherFlakes[layer].withUnsafeMutableBufferPointer { flakes in
+                for i in flakes.indices {
+                    // Measure from the swept path so a fast flick never skips flakes.
+                    let x = flakes[i].position.x - previous.point.x
+                    let y = flakes[i].position.y - previous.point.y
+                    let along = min(distance, max(0, x * ux + y * uy))
+                    let rx = x - ux * along
+                    let ry = y - uy * along
+                    let weight = 1 - (rx * rx + ry * ry) / (radius * radius)
+                    guard weight > 0 else { continue }
+                    let side = (ry * ux - rx * uy) / radius
+                    let spread = side * 2.6 + speed * 0.48 * sin(flakes[i].phase)
+                    let impulse = push * weight * weight * flakes[i].drag
+                    var velocity = flakes[i].cursorVelocity
+                    velocity.dx += (ux - uy * spread) * impulse
+                    velocity.dy += (uy + ux * spread) * impulse
+                    let magnitude = hypot(velocity.dx, velocity.dy)
+                    if magnitude > limit {
+                        velocity.dx *= limit / magnitude
+                        velocity.dy *= limit / magnitude
+                    }
+                    flakes[i].cursorVelocity = velocity
+                }
+            }
+        }
+    }
+
     private func advanceWeather(by delta: CGFloat) {
         guard delta > 0 else { return }
         // Ease through calm air when the wind reverses, independently of frame rate.
@@ -138,6 +191,9 @@ final class SnowScene: SKScene {
         let right = size.width + margin
         let width = right + margin
         let height = size.height + margin * 2
+        // Integrate exponential drag so the wake settles equally at 30 and 60 fps.
+        let decay = exp(-delta * 5.5)
+        let travel = (1 - decay) / 5.5
         let fadeStep = delta / (reducedMotion ? 0.18 : 0.56)
         for layer in weatherFlakes.indices {
             let target = targetCounts[layer]
@@ -163,12 +219,25 @@ final class SnowScene: SKScene {
                     let sway = sin(phase) * drift + breeze
                     position.x += (crosswind * flakes[index].drag + sway) * delta
                     position.y -= flakes[index].descent * verticalRate * (1 + 0.09 * cos(phase)) * delta
-                    if position.y < -margin {
+                    let velocity = flakes[index].cursorVelocity
+                    if velocity != .zero {
+                        position.x += velocity.dx * travel
+                        position.y += velocity.dy * travel
+                        flakes[index].cursorVelocity = abs(velocity.dx) + abs(velocity.dy) < 0.5
+                            ? .zero : CGVector(dx: velocity.dx * decay, dy: velocity.dy * decay)
+                    }
+                    if position.y > height - margin {
+                        position.y = height - margin
+                        flakes[index].cursorVelocity = .zero
+                    } else if position.y < -margin {
+                        flakes[index].cursorVelocity = .zero
                         position.y += height
                         position.x = .random(in: -margin...right)
                     } else if position.x < -margin {
+                        flakes[index].cursorVelocity = .zero
                         position.x += width
                     } else if position.x > right {
+                        flakes[index].cursorVelocity = .zero
                         position.x -= width
                     }
                     flakes[index].position = position
@@ -802,6 +871,7 @@ private struct WeatherFlake {
     let phase: CGFloat
     let flutterRate: CGFloat
     let opacity: CGFloat
+    var cursorVelocity = CGVector.zero
     var visibility: CGFloat = 0
 }
 

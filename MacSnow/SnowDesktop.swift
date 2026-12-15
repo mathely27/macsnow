@@ -142,6 +142,12 @@ final class SnowDesktop {
         }
         let pointerCovered = settings?.layer == .behind && knownWindows.contains { $0.frame.contains(pointer) }
         for display in displays {
+            if settings?.cursorWind == true {
+                let frame = display.panel.frame
+                let local = frame.contains(pointer)
+                    ? CGPoint(x: pointer.x - frame.minX, y: pointer.y - frame.minY) : nil
+                display.scene.sampleCursor(local, at: now)
+            }
             let overSnowball = display.updateSnowballControl(at: pointer, blocked: pointerCovered, buttonPressed: isDragging)
             if pointerCovered || overSnowball || (isDragging && !display.removeButtonContains(pointer)) {
                 display.hideRemoveButton()

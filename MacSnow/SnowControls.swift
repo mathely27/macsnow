@@ -245,6 +245,15 @@ struct SnowControls: View {
             .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13))
             sectionTitle("Desktop snow").padding(.top, 8)
             VStack(spacing: 0) {
+                option("Cursor wind", icon: "cursorarrow.motionlines", value: $settings.cursorWind)
+                    .help("Move the pointer to push nearby snow. Faster swipes create a stronger gust.")
+                snowSlider("Gust strength", icon: "wind", value: $settings.cursorStrength)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .padding(.bottom, 7)
+                    .disabled(!settings.cursorWind)
+                    .opacity(settings.cursorWind ? 1 : 0.5)
+                rule
                 option("Snow on windows", icon: "macwindow", value: $settings.windowSnow)
                 rule
                 option("Snow on Dock", icon: "dock.rectangle", value: $settings.dockSnow)
@@ -269,7 +278,7 @@ struct SnowControls: View {
             }
         }
         .toggleStyle(.switch).controlSize(.small)
-        .frame(height: 42)
+        .frame(height: 34)
     }
 
     private var wallpaperPicker: some View {

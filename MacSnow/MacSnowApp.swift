@@ -57,6 +57,8 @@ final class SnowSettings: ObservableObject {
     @Published var direction: SnowDirection { didSet { save(direction.rawValue, for: "direction") } }
     @Published var layer: SnowLayer { didSet { save(layer.rawValue, for: "layer") } }
     @Published var wind: Double { didSet { save(wind, for: "wind") } }
+    @Published var cursorWind: Bool { didSet { save(cursorWind, for: "cursorWind") } }
+    @Published var cursorStrength: Double { didSet { save(cursorStrength, for: "cursorStrength") } }
     @Published var holidayLights: Bool { didSet { save(holidayLights, for: "holidayLights") } }
     @Published var automaticGifts: Bool { didSet { save(automaticGifts, for: "automaticGifts") } }
     @Published var ambientMusic: Bool {
@@ -73,7 +75,7 @@ final class SnowSettings: ObservableObject {
     init() {
         let defaults = UserDefaults.standard
         defaults.register(defaults: [
-            "enabled": true, "wind": 0.22,
+            "enabled": true, "wind": 0.22, "cursorWind": true, "cursorStrength": 0.65,
             "holidayLights": true, "automaticGifts": true, "ambientMusic": true, "windowSnow": true, "dockSnow": true, "shakeWindows": true,
             "quietMotion": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         ])
@@ -88,6 +90,8 @@ final class SnowSettings: ObservableObject {
         direction = SnowDirection(rawValue: defaults.string(forKey: "direction") ?? "") ?? .right
         layer = SnowLayer(rawValue: defaults.string(forKey: "layer") ?? "") ?? .front
         wind = min(1, max(0, defaults.double(forKey: "wind")))
+        cursorWind = defaults.bool(forKey: "cursorWind")
+        cursorStrength = min(1, max(0, defaults.double(forKey: "cursorStrength")))
         holidayLights = defaults.bool(forKey: "holidayLights")
         automaticGifts = defaults.bool(forKey: "automaticGifts")
         ambientMusic = defaults.bool(forKey: "ambientMusic")
