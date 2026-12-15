@@ -182,9 +182,9 @@ final class SnowScene: SKScene {
             guard let bank = ledges[ledge.id] else { continue }
             let target = ledge.isDock ? 20.0 : 14.0
             let growth = elapsed * density * (ledge.isDock ? 0.45 : 0.34)
-            bank.grow(by: growth, limit: target)
+            bank.grow(by: growth, limit: target, at: sceneTime)
         }
-        floor.grow(by: elapsed * density * 0.14, limit: 12)
+        floor.grow(by: elapsed * density * 0.14, limit: 12, at: sceneTime)
         for decoration in effects.children.compactMap({ $0 as? WinterDecoration }) {
             decoration.position.y = floor.node.position.y + floor.placementHeight(at: decoration.position.x)
         }
@@ -429,16 +429,12 @@ final class SnowScene: SKScene {
     }
 
     private func dislodge(_ bank: Bank, id: CGWindowID, kick: CGFloat = 0) {
-        let releases = bank.releaseSnow()
+        let releases = bank.releaseSnow(at: sceneTime)
         guard !releases.isEmpty else { return }
         let collisionSurfaces = collisionSurfaces()
         let origin = bank.node.position
-        if !reducedMotion, let first = releases.first, let last = releases.last {
-            let center = CGPoint(x: origin.x + (first.x + last.x) / 2, y: origin.y + 4)
-            snowDust(at: center, width: last.x - first.x, scale: 0.14, kick: kick * 0.27)
-        }
         for release in releases {
-            let start = CGPoint(x: origin.x + release.x, y: origin.y + release.depth)
+            let start = CGPoint(x: origin.x + release.x, y: origin.y + release.depth * CGFloat.random(in: 0.15...1))
             if reducedMotion || fallingSnow.count >= 240 {
                 let ground = CGPoint(x: start.x, y: floor.node.position.y)
                 let landing = SnowLandingSurface.hit(from: start, to: ground, below: origin.y,
@@ -448,7 +444,8 @@ final class SnowScene: SKScene {
             }
 
             let node = SKSpriteNode(texture: SnowArtwork.looseSnow)
-            let diameter = min(15, max(3.5, sqrt(release.amount) * 1.38))
+            // Give each chunk its own trajectory instead of lifting a whole row together.
+            let diameter = min(17, max(3.5, sqrt(release.amount) * CGFloat.random(in: 0.65...1.35)))
             node.size = CGSize(width: diameter, height: diameter * CGFloat.random(in: 0.87...1.04))
             node.position = start
             node.alpha = CGFloat.random(in: 0.78...1)
@@ -456,8 +453,8 @@ final class SnowScene: SKScene {
             effects.addChild(node)
             fallingSnow.append(FallingSnow(
                 node: node, source: id, sourceY: origin.y, amount: release.amount,
-                velocity: CGVector(dx: max(-50, min(50, kick)) + CGFloat.random(in: -27...27),
-                                   dy: CGFloat.random(in: 26...79)),
+                velocity: CGVector(dx: kick * CGFloat.random(in: 0.4...1.5) + CGFloat.random(in: -58...58),
+                                   dy: CGFloat.random(in: -235 ... -32)),
                 spin: CGFloat.random(in: -3.5...3.5)
             ))
         }
@@ -560,7 +557,22 @@ final class SnowScene: SKScene {
         }, .removeFromParent()]))
     }
 
+    func hideDock() {
+        if activeLedges.contains(where: \.isDock) {
+            setLedges(activeLedges.filter { !$0.isDock })
+        }
+        setDockTarget(nil)
+    }
+
     func setDockTarget(_ frame: CGRect?) {
+        if frame == nil, dockTarget != nil {
+            effects.childNode(withName: "gift-shower")?.removeFromParent()
+            effects.childNode(withName: "plow")?.removeFromParent()
+            if let bank = ledges[0], bank.clearedThrough != nil {
+                bank.clearedThrough = nil
+                bank.redraw()
+            }
+        }
         dockTarget = frame
     }
 
@@ -816,6 +828,7 @@ private final class Bank {
     var spans: [ClosedRange<CGFloat>]
     private var depth: CGFloat
     private var drawnDepth: CGFloat = 0
+    private var resumeGrowthAt: TimeInterval = 0
     private var mounds: [Int: CGFloat] = [:]
     private var needsRedraw = false
     var decorations: [WinterDecoration] {
@@ -847,8 +860,8 @@ private final class Bank {
         redraw()
     }
 
-    func grow(by amount: CGFloat, limit: CGFloat) {
-        depth = min(limit, depth + amount)
+    func grow(by amount: CGFloat, limit: CGFloat, at time: TimeInterval) {
+        if time >= resumeGrowthAt { depth = min(limit, depth + amount) }
         redrawIfNeeded()
     }
 
@@ -862,8 +875,10 @@ private final class Bank {
         if needsRedraw || depth - drawnDepth > 0.2 { redraw() }
     }
 
-    func releaseSnow() -> [(x: CGFloat, depth: CGFloat, amount: CGFloat)] {
-        guard depth >= 1.6 || !mounds.isEmpty else { return [] }
+    func releaseSnow(at time: TimeInterval) -> [(x: CGFloat, depth: CGFloat, amount: CGFloat)] {
+        // Repeated flicks should also clear a thin, newly formed crust.
+        resumeGrowthAt = time + 1.2
+        guard depth > 0 || !mounds.isEmpty else { return [] }
         let effectiveSpans = spans.compactMap { span -> ClosedRange<CGFloat>? in
             let start = max(span.lowerBound, clearedThrough ?? span.lowerBound)
             return start < span.upperBound ? start...span.upperBound : nil
@@ -876,7 +891,7 @@ private final class Bank {
             let count = max(1, Int(ceil(width / spacing)))
             let interval = width / CGFloat(count)
             for index in 0..<count {
-                let x = span.lowerBound + (CGFloat(index) + 0.5) * interval
+                let x = span.lowerBound + (CGFloat(index) + .random(in: 0.08...0.92)) * interval
                 let height = crestHeight(at: x)
                 if height > 0.34 { releases.append((x, height, height * interval)) }
             }

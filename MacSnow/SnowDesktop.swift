@@ -59,6 +59,9 @@ final class SnowDesktop {
                 .sink { [weak self] _ in
                     Task { @MainActor in
                         guard let self, self.settings != nil else { return }
+                        // A scan from the previous Space can still contain the old Dock.
+                        self.cancelWindowScan()
+                        self.displays.forEach { $0.scene.hideDock() }
                         WinterWallpapers.shared.restoreLegacyWallpapers()
                         self.scanWindows()
                     }
@@ -212,9 +215,8 @@ final class SnowDesktop {
         }
         let dockWindows = snapshot.docks
         let detectedDocks = displays.map {
-            dockFrame(on: $0.screen, candidates: dockWindows, preferences: dockPreferences)
+            dockFrame(on: $0.screen, candidates: dockWindows, windows: normalWindows)
         }
-        let hasVisibleDock = detectedDocks.contains { $0 != nil }
 
         for (index, display) in displays.enumerated() {
             let frame = display.panel.frame
@@ -245,8 +247,7 @@ final class SnowDesktop {
                                        spans: [4...(max(4, localDock.width - 4))], isDock: true))
             }
             display.scene.setLedges(ledges)
-            let bottomCenter = CGRect(x: frame.width * 0.31, y: 0, width: frame.width * 0.38, height: 12)
-            display.scene.setDockTarget(localDock ?? (!hasVisibleDock && index == 0 ? bottomCenter : nil))
+            display.scene.setDockTarget(localDock)
         }
     }
 
@@ -279,23 +280,31 @@ final class SnowDesktop {
         return spans
     }
 
+    static func coversDockArea(_ window: CGRect, on screen: CGRect) -> Bool {
+        let overlap = window.intersection(screen)
+        return !overlap.isNull && overlap.minY <= screen.minY + 2
+            && overlap.width >= screen.width * 0.95 && overlap.height >= screen.height * 0.90
+    }
+
     private func dockFrame(
-        on screen: NSScreen, candidates: [DesktopWindow], preferences: UserDefaults?
+        on screen: NSScreen, candidates: [DesktopWindow], windows: [DesktopWindow]
     ) -> CGRect? {
         let bounds = screen.frame
         let visible = screen.visibleFrame
         let bottomInset = visible.minY - bounds.minY
-        let autoHide = preferences?.bool(forKey: "autohide") ?? false
-        guard bottomInset > 15 || autoHide else { return nil }
-        if autoHide, (preferences?.string(forKey: "orientation") ?? "bottom") != "bottom" { return nil }
+        let preferences = dockPreferences
+        guard (preferences?.string(forKey: "orientation") ?? "bottom") == "bottom" else { return nil }
+        // During Space transitions both the reserved inset and a Dock backing
+        // window can outlive the visible Dock. Require a reveal in fullscreen.
+        let fullscreen = windows.contains { Self.coversDockArea($0.frame, on: bounds) }
         if let actual = candidates.map(\.frame).filter({
             $0.width > 100 && $0.width <= bounds.width + 1 && $0.height > 23 && $0.height < 155
                 && bounds.insetBy(dx: -1, dy: -1).contains($0)
                 && abs($0.minY - bounds.minY) < 14
         }).min(by: { $0.height < $1.height }) {
-            return actual
+            return !fullscreen || actual.contains(NSEvent.mouseLocation) ? actual : nil
         }
-        guard bottomInset > 15 else { return nil }
+        guard !fullscreen, bottomInset > 15, preferences?.bool(forKey: "autohide") != true else { return nil }
 
         let apps = preferences?.array(forKey: "persistent-apps")?.count ?? 10
         let others = preferences?.array(forKey: "persistent-others")?.count ?? 1
