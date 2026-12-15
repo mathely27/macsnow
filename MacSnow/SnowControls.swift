@@ -201,9 +201,10 @@ struct SnowControls: View {
                     effect("Shake off snow", icon: "sparkles", action: .shake)
                 }
                 effect("Add snowball", icon: "circle.fill", action: .snowball)
+                    .help("Hold Option before hovering, then drag three snowballs together to build a snowman.")
             }
             .disabled(!settings.enabled)
-            Text(settings.enabled ? "Drag three snowballs together to build a snowman." :
+            Text(settings.enabled ? "Hover to break snowballs. Hold ⌥ first to drag and stack." :
                     "Turn on snowfall to use winter effects.")
                 .font(.system(size: 11)).foregroundStyle(mist)
         }
@@ -245,15 +246,6 @@ struct SnowControls: View {
             .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13))
             sectionTitle("Desktop snow").padding(.top, 8)
             VStack(spacing: 0) {
-                option("Cursor wind", icon: "cursorarrow.motionlines", value: $settings.cursorWind)
-                    .help("Move the pointer to push nearby snow. Faster swipes create a stronger gust.")
-                snowSlider("Gust strength", icon: "wind", value: $settings.cursorStrength)
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .padding(.bottom, 7)
-                    .disabled(!settings.cursorWind)
-                    .opacity(settings.cursorWind ? 1 : 0.5)
-                rule
                 option("Snow on windows", icon: "macwindow", value: $settings.windowSnow)
                 rule
                 option("Snow on Dock", icon: "dock.rectangle", value: $settings.dockSnow)
@@ -278,7 +270,7 @@ struct SnowControls: View {
             }
         }
         .toggleStyle(.switch).controlSize(.small)
-        .frame(height: 34)
+        .frame(height: 42)
     }
 
     private var wallpaperPicker: some View {

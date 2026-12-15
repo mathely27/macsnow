@@ -142,13 +142,7 @@ final class SnowDesktop {
         }
         let pointerCovered = settings?.layer == .behind && knownWindows.contains { $0.frame.contains(pointer) }
         for display in displays {
-            if settings?.cursorWind == true {
-                let frame = display.panel.frame
-                let local = frame.contains(pointer)
-                    ? CGPoint(x: pointer.x - frame.minX, y: pointer.y - frame.minY) : nil
-                display.scene.sampleCursor(local, at: now)
-            }
-            let overSnowball = display.updateSnowballControl(at: pointer, blocked: pointerCovered, buttonPressed: isDragging)
+            let overSnowball = display.updateSnowballControl(at: pointer, blocked: pointerCovered, buttonPressed: isDragging, time: now)
             if pointerCovered || overSnowball || (isDragging && !display.removeButtonContains(pointer)) {
                 display.hideRemoveButton()
             } else {
@@ -429,6 +423,8 @@ private final class SnowDisplay: NSObject {
     private var snowLayer: SnowLayer = .front
     private var wallpaperPanel: OverlayPanel?
     private var wallpaperTheme: WinterWallpaper?
+    private var lastSnowballSample: (point: CGPoint, time: TimeInterval)?
+    private var protectDrop = false
     private weak var hoveredBall: SnowballPile?
     private var isBallControlVisible = false
     private var draggingBall: SnowballPile?
@@ -588,15 +584,39 @@ private final class SnowDisplay: NSObject {
         if settings.enabled { panel.orderFrontRegardless() }
     }
 
-    func updateSnowballControl(at pointer: CGPoint, blocked: Bool, buttonPressed: Bool) -> Bool {
+    func updateSnowballControl(at pointer: CGPoint, blocked: Bool, buttonPressed: Bool, time: TimeInterval) -> Bool {
         if draggingBall != nil {
             if buttonPressed { return true }
             finishSnowballDrag()
         }
-        if buttonPressed { return isBallControlVisible && snowballPanel.frame.contains(pointer) }
-        let frame = self.panel.frame
-        guard !blocked, frame.contains(pointer),
-              let target = scene.snowball(at: CGPoint(x: pointer.x - frame.minX, y: pointer.y - frame.minY)) else {
+        let frame = panel.frame
+        guard !blocked, frame.contains(pointer), !buttonPressed else {
+            lastSnowballSample = nil
+            protectDrop = false
+            hideSnowballControl()
+            return false
+        }
+        let point = CGPoint(x: pointer.x - frame.minX, y: pointer.y - frame.minY)
+        if !NSEvent.modifierFlags.contains(.option) {
+            hideSnowballControl()
+            // Let the pointer leave a freshly dropped stack without breaking it.
+            if protectDrop {
+                protectDrop = scene.snowball(at: point) != nil
+                lastSnowballSample = nil
+                return protectDrop
+            }
+            let previous = lastSnowballSample
+            lastSnowballSample = (point, time)
+            if let previous, time - previous.time < 0.12,
+               hypot(point.x - previous.point.x, point.y - previous.point.y) < 500 {
+                return scene.breakSnowballs(from: previous.point, to: point, elapsed: time - previous.time)
+            }
+            return scene.breakSnowballs(from: point, to: point, elapsed: 0)
+        }
+
+        lastSnowballSample = nil
+        guard let target = scene.snowball(at: point) else {
+            protectDrop = false
             hideSnowballControl()
             return false
         }
@@ -638,7 +658,10 @@ private final class SnowDisplay: NSObject {
     private func finishSnowballDrag() {
         guard let pile = draggingBall else { return }
         moveSnowballDrag()
-        if movedBall { scene.dropSnowball(pile) }
+        if movedBall {
+            scene.dropSnowball(pile)
+            protectDrop = true
+        }
         draggingBall = nil
         NSCursor.pop()
         hideSnowballControl()
