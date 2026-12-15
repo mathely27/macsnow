@@ -94,7 +94,7 @@ final class SnowScene: SKScene {
     private func layoutWeather() {
         guard size.width > 0, size.height > 0 else { return }
         let area = min(1.65, max(0.40, size.width * size.height / 1_450_000))
-        let baseCounts: [CGFloat] = [164, 106, 27]
+        let baseCounts: [CGFloat] = [230, 148, 38]
         let speeds: [CGFloat] = [52, 94, 145]
         let diameters: [CGFloat] = [4.1, 6.6, 10.7]
         let opacities: [CGFloat] = [0.48, 0.77, 0.57]
