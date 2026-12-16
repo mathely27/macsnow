@@ -77,15 +77,15 @@ final class SnowScene: SKScene {
         view?.preferredFramesPerSecond = reducedMotion ? 30 : 60
         layoutWeather()
         if changed {
+            previousTime = nil
             removeAction(forKey: "visibility")
-            view?.isPaused = false
-            let fade = SKAction.fadeAlpha(to: enabled ? 1 : 0, duration: reducedMotion ? 0.16 : 0.42)
-            fade.timingMode = .easeInEaseOut
-            run(.sequence([fade, .run { [weak self] in
-                guard let self, !self.enabled else { return }
-                self.view?.isPaused = true
-                self.previousTime = nil
-            }]), withKey: "visibility")
+            alpha = 0
+            view?.isPaused = !enabled
+            if enabled {
+                let fade = SKAction.fadeIn(withDuration: reducedMotion ? 0.16 : 0.42)
+                fade.timingMode = .easeInEaseOut
+                run(fade, withKey: "visibility")
+            }
         }
         if !settings.windowSnow || !settings.dockSnow {
             setLedges(activeLedges.filter { $0.isDock ? settings.dockSnow : settings.windowSnow })
@@ -109,7 +109,7 @@ final class SnowScene: SKScene {
         for _ in 0..<count {
             let scale = CGFloat.random(in: 0.60...1.26)
             let width = diameter * scale
-            let shape = layer == 2 && Bool.random() ? SnowArtwork.flake : texture
+            let shape = layer == 2 ? SnowArtwork.airborneClusters.randomElement() ?? texture : texture
             let sprite = SKSpriteNode(texture: shape, size: CGSize(
                 width: width, height: width * .random(in: 0.68...1.05)
             ))
@@ -120,7 +120,7 @@ final class SnowScene: SKScene {
             weatherFlakes[layer].append(WeatherFlake(
                 sprite: sprite, position: sprite.position,
                 descent: speed * (0.52 + 0.48 * scale) * .random(in: 0.80...1.20),
-                drag: .random(in: 0.76...1.18), phase: .random(in: 0...(.pi * 2)),
+                drag: .random(in: 0.82...1.14), phase: .random(in: 0...(.pi * 2)),
                 flutterRate: .random(in: 0.7...2.1), opacity: opacity * .random(in: 0.57...1)
             ))
         }
@@ -131,7 +131,7 @@ final class SnowScene: SKScene {
         // Ease through calm air when the wind reverses, independently of frame rate.
         wind += (targetWind - wind) * (1 - exp(-delta * 4.5))
         let motion: CGFloat = reducedMotion ? 0.52 : 1
-        let verticalRate = (0.62 + 0.68 * abs(wind)) * (reducedMotion ? 0.63 : 1)
+        let verticalRate = (0.74 + 0.19 * abs(wind)) * (reducedMotion ? 0.63 : 1)
         let gust = 1 + 0.13 * sin(sceneTime * 0.83) + 0.07 * sin(sceneTime * 1.71)
         let crosswind = wind * 158 * gust * motion
         let margin: CGFloat = 14
@@ -147,8 +147,11 @@ final class SnowScene: SKScene {
                 let budget = Int(ceil(CGFloat(target) * min(delta, 1.0 / 30) / 0.42))
                 addFlakes(to: layer, count: min(missing, budget))
             }
-            let drift = (6 + 4 * CGFloat(layer)) * motion
-            let breeze = sin(sceneTime * 0.56 + CGFloat(layer) * 0.4) * drift * 0.55
+            let depth = CGFloat(layer)
+            let drift = (5 + 5 * depth) * motion
+            let layerWind = crosswind * (0.74 + 0.23 * depth)
+            let response = 1 - exp(-delta * (6.5 - depth * 1.4))
+            let waveTime = sceneTime * 0.78 + depth * 0.45
             weatherFlakes[layer].withUnsafeMutableBufferPointer { flakes in
                 for index in flakes.indices {
                     let goal: CGFloat = index < target ? 1 : 0
@@ -160,9 +163,16 @@ final class SnowScene: SKScene {
                     }
                     var position = flakes[index].position
                     let phase = sceneTime * flakes[index].flutterRate + flakes[index].phase
-                    let sway = sin(phase) * drift + breeze
-                    position.x += (crosswind * flakes[index].drag + sway) * delta
-                    position.y -= flakes[index].descent * verticalRate * (1 + 0.09 * cos(phase)) * delta
+                    // Nearby flakes ride the same passing eddy but have independent flutter.
+                    let eddy = sin(position.y * 0.009 + position.x * 0.004 - waveTime)
+                    let flutter = sin(phase)
+                    let airflow = layerWind * flakes[index].drag + drift * (flutter + eddy * 0.85)
+                    flakes[index].lateralSpeed += (airflow - flakes[index].lateralSpeed) * response
+                    position.x += flakes[index].lateralSpeed * delta
+                    position.y -= flakes[index].descent * verticalRate * (1 + 0.12 * cos(phase) - 0.09 * eddy) * delta
+                    if layer == 2 && !reducedMotion {
+                        flakes[index].sprite.zRotation = flakes[index].phase + 0.85 * flutter + 0.36 * eddy
+                    }
                     if position.y < -margin {
                         position.y += height
                         position.x = .random(in: -margin...right)
@@ -189,13 +199,15 @@ final class SnowScene: SKScene {
     }
 
     override func update(_ currentTime: TimeInterval) {
-        let delta = min(max(currentTime - (previousTime ?? currentTime), 0), 0.1)
+        guard enabled else { return }
+        // Discard sleep gaps and limit the visible jump after a late frame.
+        let elapsedFrame = currentTime - (previousTime ?? currentTime)
         previousTime = currentTime
-        // Keep snow moving until the visibility fade has finished and the view pauses.
+        guard elapsedFrame > 0, elapsedFrame < 0.25 else { return }
+        let delta = min(elapsedFrame, 1.0 / 24)
         sceneTime += delta
         advanceWeather(by: delta)
         advanceFallingSnow(by: delta)
-        guard enabled else { return }
         if automaticGifts && sceneTime >= nextGiftShower {
             nextGiftShower = sceneTime + 30
             showerGifts()
@@ -890,6 +902,7 @@ private struct WeatherFlake {
     let phase: CGFloat
     let flutterRate: CGFloat
     let opacity: CGFloat
+    var lateralSpeed: CGFloat = 0
     var visibility: CGFloat = 0
 }
 

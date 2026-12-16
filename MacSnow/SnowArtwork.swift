@@ -39,6 +39,25 @@ enum SnowArtwork {
         snowPellet(side: 14, edge: 0.40),
         snowPellet(side: 23, edge: 0.35)
     ]
+    // Soft, uneven clusters for nearby snow. Only build these textures once.
+    static let airborneClusters: [SKTexture] = (0..<3).map { variant in
+        texture(side: 48) { context, size in
+            let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
+                NSColor.white.cgColor, color(0xeaf5ff, alpha: 0.76).cgColor,
+                color(0xd9edff, alpha: 0).cgColor
+            ] as CFArray, locations: [0, 0.48, 1])!
+            for grain in 0..<9 {
+                let angle = CGFloat(grain) * 2.4 + CGFloat(variant)
+                let spread = size * 0.24 * sqrt(CGFloat(grain) / 8)
+                let point = CGPoint(x: size / 2 + cos(angle) * spread,
+                                    y: size / 2 + sin(angle) * spread * 0.84)
+                let radius = size * (grain == 0 ? 0.28 : 0.12 + CGFloat((grain + variant) % 4) * 0.032)
+                context.drawRadialGradient(gradient, startCenter: point, startRadius: 0,
+                                           endCenter: point, endRadius: radius, options: [])
+            }
+        }
+    }
+
     static let looseSnow = snowPellet(side: 40, edge: 0.43)
 
     private static func snowPellet(side: Int, edge: CGFloat) -> SKTexture {

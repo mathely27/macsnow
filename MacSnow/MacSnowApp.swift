@@ -20,6 +20,12 @@ final class SnowAppDelegate: NSObject, NSApplicationDelegate {
         start(using: .shared)
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Remove the overlays before AppKit starts saving application state.
+        SnowDesktop.shared.stop()
+        return .terminateNow
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         SnowDesktop.shared.stop()
         WinterMusic.shared.stop()
