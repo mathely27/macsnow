@@ -4,7 +4,7 @@ A native Swift macOS winter desktop overlay with animated snowfall, winter wallp
 
 ## Preview
 
-![MacSnow preview](Screenshots/MacSnow-preview.png)
+
 
 ## Run
 
